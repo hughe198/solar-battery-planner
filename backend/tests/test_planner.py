@@ -174,15 +174,15 @@ def test_dull_day_charges_to_cover_the_house():
     assert own.charge_kwh == pytest.approx(9.0)
     assert own.expected.reserve_at is not None
     assert own.reasons[0].startswith("Charge to 100%")
-    # 9 kWh at 5 kW: 1 h 50 min (rounded to five minutes), finishing at 05:30.
+    # A forced charge for the whole window, from the evening before; 9 kWh at 5 kW is full
+    # by about 01:20, and the battery then stays there.
+    assert own.force_charge_start == datetime(2026, 6, 1, 23, 30, tzinfo=timezone.utc)
     assert own.force_charge_stop == datetime(2026, 6, 2, 5, 30, tzinfo=timezone.utc)
-    assert own.force_charge_minutes == 110
+    assert own.force_charge_minutes == 360
     assert own.force_charge_reaches_target
-    assert own.reasons[1].startswith("Force charge from 03:40 to 05:30")
-    # Held from the window opening (the evening before) until the charge starts.
-    assert own.hold_start == datetime(2026, 6, 1, 23, 30, tzinfo=timezone.utc)
-    assert own.hold_stop == own.force_charge_start
-    assert "battery is held so the house runs on the cheap grid" in own.reasons[1]
+    assert own.reasons[1].startswith("Force charge from 23:30 to 05:30.")
+    assert "reach the target by about 01:18" in own.reasons[1]
+    assert own.hold_start is None and own.hold_stop is None
 
 
 def test_over_charging_on_a_sunny_day_is_penalised():
@@ -219,8 +219,9 @@ def test_uncertainty_is_explained_and_timeline_follows_the_plan():
     cheap = [p for p in result.timeline if p.cheap]
     assert len(cheap) == 11  # 00:00 to 05:30; the 23:30 slot is on the evening before
     assert cheap[-1].soc_percent == pytest.approx(own.target_soc_percent, abs=0.5)
-    assert cheap[0].soc_percent <= 10  # self-use until the forced charge starts
-    assert cheap[-1].import_kwh > cheap[-1].load_kwh  # charging from the grid
+    assert cheap[0].import_kwh > cheap[0].load_kwh  # charging from the grid at once
+    # Full before the window ends, then held: the house on the grid, nothing charged.
+    assert cheap[-1].import_kwh == pytest.approx(cheap[-1].load_kwh)
     assert result.timeline[-1].start.hour == 23 and result.timeline[-1].start.minute == 0
 
 
@@ -413,7 +414,8 @@ def test_battery_is_sold_before_a_free_window():
     # The user's level is kept; the charge is planned from the drained battery.
     assert result.start_soc_percent == 60
     assert own.stored_kwh == pytest.approx(own.target_soc_percent / 10 - 1.0, abs=0.01)
-    assert result.timeline[0].soc_percent <= 10.1
+    # Charging from the drained 10%, not from 60%.
+    assert result.timeline[0].soc_percent < 60
 
 
 def test_no_discharge_when_the_window_costs_or_export_pays_nothing():

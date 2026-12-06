@@ -20,10 +20,10 @@
             "startMinute": 0,
             "endHour": 2,
             "endMinute": 59,
-            "workMode": "ForceCharge",
+            "workMode": "SelfUse",
             "extraParam": {
               "fdSoc": 10,
-              "fdPwr": 3600,
+              "fdPwr": 0,
               "minSocOnGrid": 10
             }
           },
@@ -75,7 +75,7 @@
     }
   ],
   "outcome": "ok",
-  "message": "Discharge to 10% 22:30–00:00; hold 00:00–03:00; force charge to 80% 03:00–04:00 written and read back as written.",
+  "message": "Discharge to 10% 22:30–00:00; force charge to 80% 03:00–04:00 written and read back as written.",
   "inverter_after": {
     "enable": 1,
     "groups": [
@@ -84,10 +84,10 @@
         "startMinute": 0,
         "endHour": 2,
         "endMinute": 59,
-        "workMode": "ForceCharge",
+        "workMode": "SelfUse",
         "extraParam": {
           "fdSoc": 10,
-          "fdPwr": 3600,
+          "fdPwr": 0,
           "minSocOnGrid": 10
         }
       },

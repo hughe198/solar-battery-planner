@@ -201,10 +201,16 @@ def reachable_kwh(
 class ChargeSchedule:
     """What the inverter does through the charge window, in UTC.
 
-    From the window opening until the forced charge starts the battery is held: the house runs
-    on the grid at the cheap (or free) rate instead of from the battery, so stored energy isn't
-    spent overnight only to be bought back, with losses, before morning. With no charge needed
-    the whole window is a hold. `start == stop` when there is no forced charge.
+    With a charge needed, the battery is force charged for the whole window: it charges to
+    the target and then stays there, the house running on the grid at the cheap (or free)
+    rate, until the window ends. With no charge needed the whole window is a hold instead, so
+    stored energy isn't spent overnight only to be bought back, with losses, before morning.
+    `start == stop` when there is no forced charge, and `hold_start == hold_stop` when there's
+    no hold.
+
+    The charge used to start late, after a hold, so it finished as the window closed. That
+    hold was a forced charge to the minimum level, which a Fox inverter charges through anyway
+    (seen every night from 10 to 18 November 2026), so the charge now simply starts at once.
     """
 
     hold_start: datetime
@@ -212,6 +218,8 @@ class ChargeSchedule:
     start: datetime
     stop: datetime
     reaches_target: bool
+    # When the target should be reached, at the expected charge rate.
+    full_at: datetime | None = None
 
     @property
     def minutes(self) -> int:
@@ -235,17 +243,16 @@ def schedule(
     window_start: datetime,
     window_end: datetime,
 ) -> ChargeSchedule:
-    """Hold the battery, then force charge late enough to finish as the window closes, so the
-    whole cheap period is used. Start times are rounded to five minutes earlier."""
+    """Force charge for the whole window when a charge is needed (the battery stops at the
+    target and stays there), otherwise hold it for the whole window."""
     if window_end <= window_start:
         return ChargeSchedule(window_end, window_end, window_end, window_end, True)
     if target_kwh <= start_kwh + 1e-6:
         return ChargeSchedule(window_start, window_end, window_end, window_end, True)
-    hours = charge_hours(rate, battery, start_kwh, target_kwh)
-    begin = max(window_start, _floor(window_end - timedelta(hours=hours), SCHEDULE_STEP))
-    finish = begin + timedelta(hours=hours)
-    stop = min(window_end, begin + ceil((finish - begin) / SCHEDULE_STEP) * SCHEDULE_STEP)
-    return ChargeSchedule(window_start, begin, begin, stop, finish <= window_end)
+    finish = window_start + timedelta(hours=charge_hours(rate, battery, start_kwh, target_kwh))
+    return ChargeSchedule(
+        window_start, window_start, window_start, window_end, finish <= window_end, finish
+    )
 
 
 # The longest forced discharge before a free window. Nightly control writes the plan from two

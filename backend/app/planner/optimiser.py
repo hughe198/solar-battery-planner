@@ -212,23 +212,22 @@ class Explainer:
         return moment.astimezone(self.zone).strftime("%H:%M")
 
     def timing(self, timing: ChargeSchedule, rate: ChargeRate, battery: BatterySpec) -> str:
-        hours, minutes = divmod(timing.minutes, 60)
-        length = f"{hours} h {minutes} min" if hours else f"{minutes} min"
+        cheap = "free" if self.prices.charge <= 0 else "cheap"
         if rate.samples:
             source = f"the rate your battery has charged at recently, {rate.bulk_kw:.1f} kW"
             if rate.taper_kw < rate.bulk_kw - 0.05:
                 source += f" slowing to {rate.taper_kw:.1f} kW above {TAPER_FROM_PERCENT}%"
         else:
             source = f"your battery's {battery.max_charge_kw:g} kW charge rate"
-        line = (
-            f"Force charge from {self.clock(timing.start)} to {self.clock(timing.stop)} "
-            f"({length}). That is timed from {source}, so it finishes as the cheap rate ends "
-            "and uses the whole cheap period."
-        )
-        if timing.hold_minutes:
-            line += " " + self.hold(timing)
-        if not timing.reaches_target:
-            line += " Even starting at once it may fall a little short by the window's end."
+        line = f"Force charge from {self.clock(timing.start)} to {self.clock(timing.stop)}."
+        if timing.reaches_target and timing.full_at is not None:
+            line += (
+                f" At {source}, it should reach the target by about "
+                f"{self.clock(timing.full_at)}, then stay there with the house on the {cheap} "
+                f"grid until the {cheap} rate ends."
+            )
+        elif not timing.reaches_target:
+            line += f" At {source}, it may fall a little short by the window's end."
         return line
 
     def hold(self, timing: ChargeSchedule) -> str:

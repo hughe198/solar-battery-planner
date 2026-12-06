@@ -124,23 +124,17 @@ def test_charge_hours_slow_down_near_full():
     assert reachable_kwh(rate, BATTERY, 1.0, timedelta(hours=2.5)) == pytest.approx(9.5)
 
 
-def test_schedule_holds_then_finishes_as_the_window_closes():
+def test_schedule_charges_through_the_whole_window():
+    # The battery stops at the target and stays there; no hold before the charge, as Fox
+    # charges through one (10-18 Nov 2026).
     rate = ChargeRate(4.0, 4.0, 10)
     end = UTC_START + timedelta(hours=6)
     plan = schedule(rate, BATTERY, 5.0, 9.0, UTC_START, end)
-    assert plan.stop == end
-    assert plan.start == end - timedelta(hours=1)
-    assert plan.minutes == 60
+    assert (plan.start, plan.stop) == (UTC_START, end)
+    assert plan.minutes == 360
     assert plan.reaches_target
-    # The battery is held, with the house on the grid, until the charge starts.
-    assert plan.hold_start == UTC_START
-    assert plan.hold_stop == plan.start
-    assert plan.hold_minutes == 300
-
-    # Starts are rounded to five minutes earlier.
-    odd = schedule(rate, BATTERY, 5.0, 8.9, UTC_START, end)
-    assert odd.start.minute % 5 == 0
-    assert odd.start < end - timedelta(hours=0.975)
+    assert plan.full_at == UTC_START + timedelta(hours=1)
+    assert plan.hold_minutes == 0
 
 
 def test_schedule_when_the_target_needs_the_whole_window():
