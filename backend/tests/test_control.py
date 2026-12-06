@@ -257,7 +257,7 @@ def test_matches_reports_differences():
     assert "missing" in matches(written, [])[0]
 
 
-def plan_for(start, stop, target=80.0, charge_kwh=4.0, hold=None, drain=None):
+def plan_for(start, stop, target=80.0, charge_kwh=4.0, hold=None, drain=None, start_soc=50.0):
     rec = SimpleNamespace(
         discharge_start=drain[0] if drain else None,
         discharge_stop=drain[1] if drain else None,
@@ -271,7 +271,9 @@ def plan_for(start, stop, target=80.0, charge_kwh=4.0, hold=None, drain=None):
         force_charge_stop=stop,
         force_charge_reaches_target=True,
     )
-    return SimpleNamespace(day=date(2026, 1, 11), recommendations=[rec])
+    return SimpleNamespace(
+        day=date(2026, 1, 11), recommendations=[rec], start_soc_percent=start_soc
+    )
 
 
 def system_with(min_soc=5.0):
@@ -335,7 +337,8 @@ def test_no_charge_writes_a_day_of_self_use():
     assert "No charge is needed" in proposal.notes[0]
 
 
-def test_hold_before_the_charge_is_a_forced_charge_to_the_floor():
+def test_hold_is_a_forced_charge_to_the_batterys_own_level():
+    # Not to the minimum: Fox charges through a forced charge to the minimum (10-18 Nov 2026).
     schedule = Schedule.from_fox(FakeInverter().scheduler("x"))
     proposal = service.propose(
         system_with(),
@@ -349,13 +352,14 @@ def test_hold_before_the_charge_is_a_forced_charge_to_the_floor():
     )
     labels = [(p.label(), p.work_mode, p.fd_soc) for p in proposal.after]
     assert labels == [
-        ("00:00–03:40", "ForceCharge", 10),
+        ("00:00–03:40", "ForceCharge", 50),
         ("03:40–05:30", "ForceCharge", 80),
         ("05:30–23:30", "SelfUse", 10),
-        ("23:30–00:00", "ForceCharge", 10),
+        ("23:30–00:00", "ForceCharge", 50),
     ]
     assert proposal.hold_stop == proposal.start
     assert any("battery is held" in n for n in proposal.notes)
+    assert proposal.summary.startswith("hold at 50% ")
 
 
 def test_no_charge_still_holds_the_battery_through_the_window():
@@ -368,10 +372,48 @@ def test_no_charge_still_holds_the_battery_through_the_window():
     )
     assert [(p.label(), p.work_mode, p.fd_soc) for p in proposal.after] == [
         ("00:00–00:30", "SelfUse", 10),
-        ("00:30–05:30", "ForceCharge", 10),
+        ("00:30–05:30", "ForceCharge", 50),
         ("05:30–00:00", "SelfUse", 10),
     ]
     assert proposal.start is None and proposal.target_soc_percent is None
+
+
+def test_hold_never_tops_up_above_the_grid_charge_maximum():
+    system = system_with()
+    system.battery.max_grid_charge_percent = 95
+    proposal = service.propose(
+        system,
+        InverterControl(),
+        plan_for(
+            None,
+            None,
+            charge_kwh=0,
+            hold=(utc(2026, 1, 11, 0, 30), utc(2026, 1, 11, 5, 30)),
+            start_soc=98.0,
+        ),
+        Schedule.from_fox(FakeInverter().scheduler("x")),
+    )
+    assert [p.fd_soc for p in proposal.added] == [95]
+
+
+def test_no_hold_is_written_for_a_battery_at_its_minimum():
+    # Self-use won't take it lower, and a forced charge to the minimum would charge it.
+    schedule = Schedule.from_fox(FakeInverter().scheduler("x"))
+    proposal = service.propose(
+        system_with(),
+        InverterControl(),
+        plan_for(
+            None,
+            None,
+            charge_kwh=0,
+            hold=(utc(2026, 1, 11, 0, 30), utc(2026, 1, 11, 5, 30)),
+            start_soc=10.4,
+        ),
+        schedule,
+    )
+    assert all(p.work_mode == "SelfUse" for p in proposal.after)
+    assert proposal.hold_start is None
+    assert any("isn't held" in n for n in proposal.notes)
 
 
 def test_discharge_before_a_free_window_is_a_forced_discharge():
@@ -388,8 +430,9 @@ def test_discharge_before_a_free_window_is_a_forced_discharge():
         schedule,
     )
     modes = [(p.label(), p.work_mode, p.fd_soc, p.fd_pwr) for p in proposal.after]
+    # Drained to the minimum, so the battery isn't held: self-use until the charge.
     assert modes == [
-        ("00:00–03:00", "ForceCharge", 10, 3600),
+        ("00:00–03:00", "SelfUse", 10, 0),
         ("03:00–04:00", "ForceCharge", 80, 3600),
         ("04:00–23:00", "SelfUse", 10, 0),
         ("23:00–00:00", "ForceDischarge", 10, 3600),

@@ -34,7 +34,7 @@
             "endMinute": 39,
             "workMode": "ForceCharge",
             "extraParam": {
-              "fdSoc": 10,
+              "fdSoc": 50,
               "fdPwr": 3600,
               "minSocOnGrid": 10
             }
@@ -75,7 +75,7 @@
     }
   ],
   "outcome": "ok",
-  "message": "Hold 00:30–03:40; force charge to 80% 03:40–05:30 written and read back as written.",
+  "message": "Hold at 50% 00:30–03:40; force charge to 80% 03:40–05:30 written and read back as written.",
   "inverter_after": {
     "enable": 1,
     "groups": [
@@ -98,7 +98,7 @@
         "endMinute": 39,
         "workMode": "ForceCharge",
         "extraParam": {
-          "fdSoc": 10,
+          "fdSoc": 50,
           "fdPwr": 3600,
           "minSocOnGrid": 10
         }

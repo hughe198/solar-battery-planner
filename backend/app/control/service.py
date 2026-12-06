@@ -151,17 +151,39 @@ def propose(
         return min(max(level, floor), schedule.ranges["fdsoc"][1])
 
     hold: list[Period] = []
+    # The level the battery should have as the hold starts: after any discharge, else as the
+    # window opens.
+    drain_to = getattr(rec, "discharge_to_percent", None)
+    hold_level = stop_level(int(drain_to if drain_to is not None else plan.start_soc_percent))
+    # Never a top-up above the owner's grid charge maximum.
+    cap = getattr(battery, "max_grid_charge_percent", None)
+    if cap is not None:
+        hold_level = max(min(hold_level, cap), floor)
     if hold_start is not None and hold_stop is not None and hold_stop > hold_start:
-        # A forced charge to the lowest level allowed charges nothing once the battery is above
-        # it, but keeps the house on the grid: the battery is held.
-        hold = charge_periods(
-            hold_start, hold_stop, system.timezone, floor, power, min_soc, max_soc=max_soc
-        )
-        notes.append(
-            "Until the charge, the battery is held: a forced charge to "
-            f"{floor:g}% keeps the house on the cheap grid without charging, so stored energy "
-            "isn't used overnight only to be bought back."
-        )
+        if hold_level > floor:
+            # A forced charge to the battery's own level keeps the house on the grid without
+            # charging: the battery is held. Not to the minimum: Fox charges through a forced
+            # charge to the minimum (seen 10 to 18 November 2026).
+            hold = charge_periods(
+                hold_start,
+                hold_stop,
+                system.timezone,
+                hold_level,
+                power,
+                min_soc,
+                max_soc=max_soc,
+            )
+            notes.append(
+                f"The battery is held: a forced charge to {hold_level:g}%, about its level as "
+                "the window opens, keeps the house on the cheap grid, so stored energy isn't "
+                "used overnight only to be bought back. If it's lower than expected it's "
+                "topped up to that level at the cheap rate."
+            )
+        else:
+            notes.append(
+                f"The battery should be at its {floor:g}% minimum as the window opens, so it "
+                "isn't held: self-use won't take it any lower, and the house runs on the grid."
+            )
     if rec.charge_kwh > 0 and start is not None and stop is not None and stop > start:
         target = stop_level(ceil(rec.target_soc_percent))
         # The planner already keeps under the owner's grid charge maximum; this makes sure.
@@ -287,7 +309,7 @@ def propose(
     if drain:
         stages.append(f"discharge to {drain_soc:g}% {_labels(drain)}")
     if hold:
-        stages.append(f"hold {_labels(hold)}")
+        stages.append(f"hold at {hold_level:g}% {_labels(hold)}")
     if target is not None:
         stages.append(f"force charge to {target:g}% {_labels(added[len(drain) + len(hold):])}")
     return Proposal(

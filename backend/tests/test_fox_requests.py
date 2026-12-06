@@ -412,7 +412,7 @@ def test_d1_hold_only_night_applies(writes_on, logged):
     )
     _, outcome, _ = apply_scenario(cloud, plan)
     assert outcome.status == ControlStatus.ok, outcome.message
-    assert outcome.message == "Hold 00:30–05:30 written and read back as written."
+    assert outcome.message == "Hold at 50% 00:30–05:30 written and read back as written."
     golden("S2-hold-only", cloud, outcome, "Hold 00:30–05:30, no charge (D1)")
 
 
@@ -489,7 +489,12 @@ def test_d6_hold_level_is_at_least_the_minimum():
     proposal = service.propose(system_in(min_soc=20), InverterControl(), plan, schedule)
     failed = [c for c in check(proposal, "UTC") if c.status == "fail"]
     assert failed == []
-    assert {(p.fd_soc, p.min_soc_on_grid) for p in proposal.added} == {(20, 20), (80, 20)}
+    # Held at the battery's own level (50%), not the minimum, which Fox charges through.
+    assert {(p.fd_soc, p.min_soc_on_grid) for p in proposal.added} == {(50, 20), (80, 20)}
+    # A battery expected below the minimum isn't held at all.
+    plan.start_soc_percent = 15
+    low = service.propose(system_in(min_soc=20), InverterControl(), plan, schedule)
+    assert {(p.fd_soc, p.min_soc_on_grid) for p in low.added} == {(80, 20)}
 
 
 def test_d6_owner_minimum_of_10_even_when_the_inverter_accepts_5():
