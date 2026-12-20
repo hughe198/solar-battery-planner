@@ -20,7 +20,8 @@ See `README.md` for what the project does and how to run it.
       2. Local: turn Inverter control off on the Automation page next time it runs (logged).
       3. Live site: check the saved "original" schedule (may still be 8 Nov's 80% charge; if so,
          control off/on to re-save), write tests to level 5, one Apply by hand. Needs the
-         write-test fix (branch `claude/write-test-whole-day`, committed 20 Dec, not yet a PR):
+         write-test fix (branch `claude/write-test-whole-day`, not yet a PR, deployed 20 Dec as
+         `20261220-231605-a9d4dd0`, so a deploy from main takes it off until it's merged):
          the test period goes inside a self-use period when there's no free gap, and "Start the
          test again". It changes `backend/app/control/`, so confirm its stage 0 with D16's.
       4. Two dry-run nights and a supervised no-charge night (L9) for D16, then 3–5 nights of
