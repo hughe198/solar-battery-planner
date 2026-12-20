@@ -30,6 +30,7 @@ from app.control.schedule import (
     fill_gaps,
     is_copy,
     merge,
+    rejoin,
     without,
 )
 from app.control.service import (
@@ -73,9 +74,17 @@ def _test_period(
     search: timedelta,
     all_day: Period | None = None,
 ) -> Period:
-    """A 10-minute force charge at the test power, in the first free gap from `earliest` that
-    doesn't cross midnight. Time covered only by a copy of the all-day default counts as free,
-    as removing the test period fills it again exactly as it was (D13)."""
+    """A 10-minute force charge at the test power, in the first place from `earliest` that
+    doesn't cross midnight and that taking it out again leaves exactly as it was:
+
+    - free time, or time covered only by a copy of the all-day default, which removing the
+      test period fills again (D13);
+    - inside one period that isn't forced, with some of it left on both sides, which removing
+      the test period joins up again (`rejoin`). Whole-day control leaves no free time, so
+      once the planner has applied a night's charge this is the only place there is (8
+      December 2026).
+
+    It never goes into a forced period, so the night's charge is never touched."""
     zone = ZoneInfo(tz)
     power = schedule.clamp("fdpwr", TEST_POWER_W)
     soc = schedule.clamp("fdsoc", 100)
@@ -96,12 +105,19 @@ def _test_period(
                 min_soc_on_grid=min_soc,
                 max_soc=max_soc,
             )
-            if not any(
-                candidate.overlaps(p) and not is_copy(p, all_day) for p in schedule.periods
+            over = [p for p in schedule.periods if candidate.overlaps(p)]
+            if all(is_copy(p, all_day) for p in over) or (
+                len(over) == 1
+                and not over[0].forced
+                and over[0].start < candidate.start
+                and candidate.end < over[0].end
             ):
                 return candidate
         moment += timedelta(minutes=5)
-    raise ControlError("There's no free 10-minute gap in your schedule for a test period.")
+    raise ControlError(
+        "There's no place in your schedule for a 10-minute test period: it needs free time, "
+        "or a period that isn't a forced charge or discharge with time left either side."
+    )
 
 
 def run_step(
@@ -178,8 +194,15 @@ def run_step(
                 )
         except ControlError as exc:
             return log(ControlStatus.failed, str(exc))
-        # It overlaps nothing but copies of the all-day default, so merge only trims those.
+        # It overlaps only copies of the all-day default or one period that isn't forced, so
+        # merge only trims those, keeping what's left either side.
         after, _, _ = merge(schedule.periods, [test])
+        if len(after) > schedule.max_groups:
+            return log(
+                ControlStatus.failed,
+                f"Adding a test period would need {len(after)} periods, but your inverter holds "
+                f"at most {schedule.max_groups}. Nothing was written.",
+            )
         when = (
             "It won't run before step 4 removes it."
             if step == 3
@@ -210,6 +233,8 @@ def run_step(
             action = log(ControlStatus.failed, "No test period was found on the inverter.")
         else:
             baseline = Schedule.from_fox(control.test_baseline or schedule.to_snapshot())
+            # A period split around the test period becomes one again, as in step 1.
+            after = rejoin(after, removed, baseline.periods)
             action, _ = _run_write(
                 db,
                 system,
@@ -238,3 +263,36 @@ def run_step(
     if action.status == ControlStatus.ok:
         control.test_level = max(control.test_level, step)
     return action
+
+
+def reset(db: Session, system: System, control: InverterControl) -> ControlAction:
+    """Start the write test again from step 1, for when a step failed partway, or the schedule
+    has changed since step 1 so its baseline no longer fits. Applying the plan locks again
+    until step 4 passes. Nothing is written to the inverter.
+
+    Refused while a test period is on the inverter, as the test would forget it; remove it
+    first (step 4 or 6, or "Remove planner periods")."""
+    if control.test_groups:
+        raise ControlError(
+            "A test period is still on your inverter. Remove it first (the next removal step, "
+            "or Remove planner periods), then start the test again."
+        )
+    was = control.test_level
+    # The nightly apply doesn't look at the test, so it is stopped here, as is a send at the
+    # last minute: nothing is sent automatically while applying is locked.
+    stopped = control.auto_apply or control.last_minute_day is not None
+    control.test_level = 0
+    control.test_baseline = None
+    control.auto_apply = False
+    control.last_minute_day = None
+    return _log(
+        db,
+        system,
+        ControlActionKind.test,
+        ControlTrigger.manual,
+        ControlStatus.ok,
+        f"Write test started again (it had passed {was} of {len(STEPS)} steps). Applying the "
+        f"plan is locked until step {UNLOCKS_APPLY} passes again"
+        + (", and the automatic send is turned off" if stopped else "")
+        + ". Nothing was written.",
+    )

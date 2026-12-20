@@ -652,6 +652,77 @@ def test_write_test_keeps_the_whole_day_covered_when_fox_drops_its_default(
         )
 
 
+def planners_whole_day():
+    """The schedule the planner leaves after a night's apply (whole-day control): every minute
+    has a period, with no all-day default and no free gap, as on the owner's inverter in
+    December 2026."""
+    levels = {"fdSoc": 10, "fdPwr": 0, "minSocOnGrid": 10, "pvLimit": 20000}
+    return [
+        group((0, 0), (1, 59), "SelfUse", **levels),
+        group((2, 0), (4, 59), "ForceCharge", fdSoc=95, fdPwr=6000, minSocOnGrid=10),
+        group((5, 0), (23, 59), "SelfUse", **levels),
+    ]
+
+
+def test_write_test_fits_inside_the_planners_whole_day_schedule(client, headers, inverter):
+    # On the live site on 8 December 2026 step 3 failed with "There's no free 10-minute gap":
+    # since whole-day control every minute has one of the planner's own periods. The test
+    # period now goes inside a self-use period, and removing it joins that period up again.
+    inverter.groups = planners_whole_day()
+    original = copy.deepcopy(inverter.groups)
+    opt_in(client, headers)
+    for n in (1, 2):
+        assert step(client, headers, n)["status"] == "ok"
+    added = step(client, headers, 3)
+    assert added["status"] == "ok", added["message"]
+    periods = [Period.from_fox(g) for g in inverter.groups]
+    assert len(periods) == 5
+    assert {m for p in periods for m in range(p.start, p.end + 1)} == set(range(24 * 60))
+    # The night's charge isn't touched.
+    assert original[1] in inverter.groups
+    removed = step(client, headers, 4)
+    assert removed["status"] == "ok", removed["message"]
+    assert inverter.groups == original
+
+    live = step(client, headers, 5)
+    assert live["status"] == "ok", live["message"]
+    assert step(client, headers, 6)["status"] == "ok"
+    assert inverter.groups == original
+
+
+def test_test_period_never_goes_inside_a_forced_period():
+    schedule = Schedule.from_fox(FakeInverter(planners_whole_day()).scheduler("x"))
+    # 02:00 is inside the night's force charge, so the first place is after it, with self-use
+    # left on both sides.
+    test = testing._test_period(schedule, "UTC", utc(2026, 12, 8, 2, 0), timedelta(hours=6))
+    assert test.start == 5 * 60 + 5
+    # With only 30 minutes to look in, all of it inside the charge, there's nowhere.
+    with pytest.raises(service.ControlError):
+        testing._test_period(schedule, "UTC", utc(2026, 12, 8, 2, 0), timedelta(minutes=30))
+
+
+def test_write_test_can_start_again(client, headers, inverter):
+    opt_in(client, headers)
+    for n in (1, 2, 3):
+        assert step(client, headers, n)["status"] == "ok"
+    # Not while a test period is on the inverter: it would be forgotten.
+    resp = client.post("/api/control/test/reset", headers=headers)
+    assert resp.status_code == 409
+    assert "test period" in resp.json()["detail"]
+    assert step(client, headers, 4)["status"] == "ok"
+
+    resp = client.post("/api/control/test/reset", headers=headers)
+    assert resp.status_code == 200, resp.text
+    status = resp.json()
+    assert status["test_level"] == 0 and status["can_apply"] is False
+    assert not any(s["passed"] for s in status["test_steps"])
+    assert status["actions"][0]["kind"] == "test"
+    assert "started again" in status["actions"][0]["message"]
+    writes = len(inverter.writes)
+    assert step(client, headers, 1)["status"] == "ok"
+    assert len(inverter.writes) == writes  # resetting and step 1 write nothing
+
+
 def test_read_back_waits_for_fox_to_catch_up(client, headers, inverter, monkeypatch):
     # D15: twice on 5 November 2026 the read straight after a write showed Fox's old copy,
     # and a read a minute later showed the write exactly as sent. A good write was logged as

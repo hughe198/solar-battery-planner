@@ -72,8 +72,11 @@ Run **step 2**. It writes your schedule back exactly as read, then reads it agai
 
 ## Stage 3: add a harmless test period
 
-Run **step 3**. It adds a 10-minute force charge at 500 W, placed at least 3 hours from now in a
-free gap, so it won't run before you remove it.
+Run **step 3**. It adds a 10-minute force charge at 500 W, placed at least 3 hours from now, so
+it won't run before you remove it. It goes in a free gap if there is one. Once the planner has
+applied a night's charge, every minute has one of its periods, so the test period goes inside a
+self-use period instead, splitting it in two. Step 4 joins the two pieces back together. It never
+goes inside a forced charge or discharge.
 
 - Pass: "Done", and the Fox app shows the new period at the time in the log.
 - Worst case, if left in place: 10 minutes at 500 W each day, about 0.08 kWh.
@@ -96,6 +99,14 @@ Run **step 5**. It adds a 10-minute force charge at 500 W starting about 5 minut
   too.
 - Then run **step 6** to remove it. Pass: the schedule matches stage 1 again.
 - This is the only test that shows the inverter acting on a period, not just storing it.
+
+## Starting the test again
+
+If a step fails partway, or your schedule has changed since step 1, press **Start the test
+again**. The test goes back to step 1 and writes nothing to the inverter. Applying the plan stays
+locked until step 4 passes again, and any automatic send is turned off. You can't start again
+while a test period is still on the inverter: remove it first, with the next removal step or
+"Remove planner periods".
 
 ## Stage 6: apply a real plan by hand, and check it overnight
 

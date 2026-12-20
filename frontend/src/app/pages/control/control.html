@@ -86,13 +86,28 @@
       } @else {
         <p class="muted">All steps passed.</p>
       }
+      @if (s.test_level > 0) {
+        <button
+          type="button"
+          class="secondary"
+          [disabled]="busy() || s.test_periods.length > 0"
+          (click)="resetTest()"
+        >
+          Start the test again
+        </button>
+        <p class="muted">
+          Goes back to step 1, for example if a step failed partway or your schedule has changed
+          since step 1. Nothing is written to your inverter.
+        </p>
+      }
       @if (s.test_periods.length) {
         <p class="notice">
           A test period is on your inverter
           @for (p of s.test_periods; track $index) {
             ({{ p.start }}–{{ p.end }})
           }
-          . Run the next removal step, or use “Remove planner periods” below.
+          . Run the next removal step, or use “Remove planner periods” below, before starting the
+          test again.
         </p>
       }
     </section>

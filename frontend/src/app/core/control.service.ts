@@ -64,4 +64,9 @@ export class ControlService {
   testStep(step: number): Observable<ControlAction> {
     return this.http.post<ControlAction>('/api/control/test', { step });
   }
+
+  /** Start the write test again from step 1. Writes nothing to the inverter. */
+  resetTest(): Observable<InverterControl> {
+    return this.http.post<InverterControl>('/api/control/test/reset', {});
+  }
 }

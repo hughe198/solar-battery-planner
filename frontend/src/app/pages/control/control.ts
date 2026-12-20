@@ -301,6 +301,19 @@ export class Control implements OnInit {
     this.run(this.control.testStep(step), this.afterWrite);
   }
 
+  /** Back to step 1, e.g. after a step failed partway. Writes nothing to the inverter. */
+  resetTest(): void {
+    if (
+      !confirm(
+        'Start the write test again from step 1? Applying the plan locks until step 4 passes ' +
+          'again, and any automatic send is turned off. Nothing is written to your inverter.',
+      )
+    ) {
+      return;
+    }
+    this.run(this.control.resetTest(), (s) => this.status.set(s));
+  }
+
   /** Trust ladder stage 3: one read, nothing written, logged for tonight's charge. */
   runDryRun(): void {
     this.run(this.control.dryRun(), (d) => {

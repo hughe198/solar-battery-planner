@@ -172,6 +172,44 @@ describe('Control', () => {
     expect(el.textContent).toContain('Pass the write test up to step 4');
   });
 
+  it('starts the write test again once confirmed, but not while a test period is on', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const fixture = render({ ...OFF, enabled: true, test_level: 2, writes_allowed: false });
+    const el = fixture.nativeElement as HTMLElement;
+    const again = () =>
+      Array.from(el.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Start the test again'),
+      )!;
+    // It writes nothing, so it works with writes switched off.
+    expect(again().disabled).toBe(false);
+    again().click();
+    expect(confirm).toHaveBeenCalled();
+    http
+      .expectOne((r) => r.url === '/api/control/test/reset' && r.method === 'POST')
+      .flush({ ...OFF, enabled: true, test_level: 0 });
+    fixture.detectChanges();
+    expect(el.textContent).toContain('Run step 1');
+    expect(again()).toBeUndefined(); // nothing to start again
+
+    fixture.componentInstance.status.set({
+      ...OFF,
+      enabled: true,
+      test_level: 3,
+      test_periods: [
+        {
+          start: '05:05',
+          end: '05:15',
+          work_mode: 'ForceCharge',
+          charge_to_percent: 100,
+          power_w: 500,
+          min_soc_percent: 10,
+        },
+      ],
+    });
+    fixture.detectChanges();
+    expect(again().disabled).toBe(true);
+  });
+
   it('only lets the read-only step run while the server blocks writes', () => {
     const fixture = render({ ...OFF, enabled: true, test_level: 1, writes_allowed: false });
     const el = fixture.nativeElement as HTMLElement;

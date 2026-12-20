@@ -419,6 +419,28 @@ def without(existing: list[Period], ours: list[Period]) -> tuple[list[Period], l
     return [p for p in existing if not any(p is r for r in removed)], removed
 
 
+def rejoin(periods: list[Period], holes: list[Period], whole: list[Period]) -> list[Period]:
+    """The periods with each hole closed up where a period of `whole` was split around it: the
+    two pieces either side become that period again. The write test puts its period inside one
+    of the planner's own self-use periods, as whole-day control leaves no free time, and this
+    puts it back as it was. A hole that wasn't made by splitting one of `whole` is left."""
+    out = sorted(periods, key=lambda p: p.start)
+    for hole in holes:
+        left = next((p for p in out if p.end + 1 == hole.start), None)
+        right = next((p for p in out if p.start == hole.end + 1), None)
+        if left is None or right is None or left.forced:
+            continue
+        joined = replace(left, end=right.end)
+        if _settings(left) == _settings(right) and any(
+            w.same_slot(joined) and _settings(w) == _settings(joined) for w in whole
+        ):
+            out = sorted(
+                [p for p in out if p is not left and p is not right] + [joined],
+                key=lambda p: p.start,
+            )
+    return out
+
+
 def fingerprint(periods: list[Period]) -> str:
     """Identifies an exact set of periods to write, so an apply writes what was previewed."""
     payload = json.dumps([p.to_fox() for p in periods], sort_keys=True)

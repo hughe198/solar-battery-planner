@@ -699,3 +699,19 @@ def run_test_step(
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
     db.commit()
     return action
+
+
+@router.post("/test/reset", response_model=ControlStatusOut)
+def reset_test(
+    user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> ControlStatusOut:
+    """Start the write test again from step 1. Writes nothing to the inverter, so it works
+    with writes switched off; refused while a test period is still on the inverter."""
+    system = _system(user)
+    control = _enabled(system)
+    try:
+        testing.reset(db, system, control)
+    except service.ControlError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
+    db.commit()
+    return _status(db, system)
