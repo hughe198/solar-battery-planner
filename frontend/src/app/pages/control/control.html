@@ -62,7 +62,8 @@
       <h2>1. Write test</h2>
       <p>
         Build up trust one small step at a time. Each step reads the result back from Fox ESS and is
-        logged below. Applying the plan unlocks after step 4.
+        logged below. Applying the plan unlocks after step 6, once Fox's readings show the live test
+        charge charged your battery.
       </p>
       <ol class="test-steps">
         @for (t of s.test_steps; track t.step) {
@@ -78,13 +79,43 @@
       @if (nextStep(); as n) {
         <button
           type="button"
-          [disabled]="busy() || (n > 1 && !s.writes_allowed)"
+          [disabled]="busy() || (n > 1 && !s.writes_allowed) || (n === 6 && !!liveUntil())"
           (click)="runStep(n)"
         >
-          Run step {{ n }}
+          {{ n === 5 ? 'Allow the live charge and run step 5' : 'Run step ' + n }}
         </button>
+        @if (n === 6 && liveUntil(); as until) {
+          <p class="notice" role="status">
+            The live test charge is on. Watch the battery charge in the Fox app. At
+            {{ when(until) }}, once it has ended and Fox has its readings, step 6 checks that it
+            charged, then removes it.
+          </p>
+        }
+        @if (n === 5 && liveWarning(); as warning) {
+          <p class="notice" role="status">{{ warning }}</p>
+        }
+        @if (n === 5 && s.test_level === 5) {
+          <p class="notice" role="status">
+            The last live charge wasn't seen charging your battery, or was removed before step 6
+            checked it (see the log below). Run step 5 again to pass the test.
+          </p>
+        }
       } @else {
         <p class="muted">All steps passed.</p>
+      }
+      @if (s.test_level > 0) {
+        <button
+          type="button"
+          class="secondary"
+          [disabled]="busy() || s.test_periods.length > 0"
+          (click)="resetTest()"
+        >
+          Start the test again
+        </button>
+        <p class="muted">
+          Goes back to step 1, for example if a step failed partway or your schedule has changed
+          since step 1. Nothing is written to your inverter.
+        </p>
       }
       @if (s.test_periods.length) {
         <p class="notice">
@@ -92,7 +123,8 @@
           @for (p of s.test_periods; track $index) {
             ({{ p.start }}–{{ p.end }})
           }
-          . Run the next removal step, or use “Remove planner periods” below.
+          . Run the next removal step, or use “Remove planner periods” below, before starting the
+          test again.
         </p>
       }
     </section>
@@ -412,7 +444,7 @@
               </p>
             }
             @if (!s.can_apply) {
-              <p class="muted">Pass the write test up to step 4 to unlock this.</p>
+              <p class="muted">{{ applyLocked(s) }}</p>
             }
           </div>
         }

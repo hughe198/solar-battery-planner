@@ -371,6 +371,9 @@ class InverterControl(Base):
     test_baseline: Mapped[dict | None] = mapped_column(JSON, default=None)
     # Test periods currently on the inverter, so they can always be taken out.
     test_groups: Mapped[list | None] = mapped_column(JSON, default=None)
+    # When step 5's live charge ends (UTC). Removing it is refused until then, so it is seen
+    # to run and stop.
+    test_live_until: Mapped[datetime | None] = mapped_column(default=None)
     # The local day the last automatic apply was for, so each night is tried once.
     last_auto_day: Mapped[date | None] = mapped_column(Date, default=None)
     # The local day the user asked to have sent at the last minute: the server sends the plan

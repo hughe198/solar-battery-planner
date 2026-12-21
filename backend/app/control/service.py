@@ -717,6 +717,7 @@ def clear(
     if not removed:
         control.written_groups = []
         control.test_groups = []
+        control.test_live_until = None
         return _log(
             db,
             system,
@@ -742,6 +743,7 @@ def clear(
     if action.status != ControlStatus.failed:
         control.written_groups = []
         control.test_groups = []
+        control.test_live_until = None
     _remember_written(control, action, reached)
     return action
 
@@ -794,6 +796,7 @@ def restore(
     if action.status != ControlStatus.failed:
         control.written_groups = []
         control.test_groups = []
+        control.test_live_until = None
         control.auto_apply = False
     _remember_written(control, action, reached)
     return action

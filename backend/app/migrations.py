@@ -137,6 +137,17 @@ def add_plan_fixed_by(engine: Engine) -> None:
         )
 
 
+def add_live_test_end(engine: Engine) -> None:
+    """When the write test's live charge (step 5) ends, before which it can't be removed."""
+    inspector = inspect(engine)
+    if not inspector.has_table("inverter_controls"):
+        return
+    if "test_live_until" in {c["name"] for c in inspector.get_columns("inverter_controls")}:
+        return
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE inverter_controls ADD COLUMN test_live_until TIMESTAMP"))
+
+
 def upgrade(engine: Engine) -> None:
     upgrade_single_window_tariffs(engine)
     add_battery_wear_cost(engine)
@@ -144,6 +155,7 @@ def upgrade(engine: Engine) -> None:
     add_whole_day_control(engine)
     add_plan_lock_settings(engine)
     add_plan_fixed_by(engine)
+    add_live_test_end(engine)
 
 
 # Any fixed number, the same in every worker: Postgres advisory locks are keyed by it.

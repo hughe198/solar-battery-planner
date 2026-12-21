@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.api import control as control_api
 from app.api.control import get_control_client_factory
 from app.api.imports import get_fox_client_factory
 from app.config import settings
@@ -71,9 +72,41 @@ class FakeInverter:
         self.properties = properties
         self.writes = []
         self.fail_writes = False
+        # What its history shows: the battery level, whether a force charge period actually
+        # charges from the grid, and whether there are any readings at all.
+        self.soc = 50.0
+        self.charges = True
+        self.readings = True
 
     def __call__(self, api_key):
         return self
+
+    def history(self, sn, begin, end):
+        """Readings every 5 minutes, as Fox's history gives them: the house uses 300 W, and
+        while a force charge period runs (and `charges`) the grid charges the battery too."""
+        if not self.readings:
+            return []
+        series = {v: [] for v in ("loadsPower", "pvPower", "gridConsumptionPower", "SoC")}
+        moment = begin.replace(second=0, microsecond=0)
+        moment -= timedelta(minutes=moment.minute % 5)
+        while moment <= end:
+            minute = moment.hour * 60 + moment.minute  # the tests' systems are on UTC
+            charging = [
+                p
+                for p in (Period.from_fox(g) for g in self.groups)
+                if p.work_mode == "ForceCharge" and p.start <= minute <= p.end
+            ]
+            grid = 0.3 + (charging[0].fd_pwr / 1000 if charging and self.charges else 0.0)
+            at = f"{moment:%Y-%m-%d %H:%M:%S} +0000"
+            for variable, value in (
+                ("loadsPower", 0.3),
+                ("pvPower", 0.0),
+                ("gridConsumptionPower", grid),
+                ("SoC", self.soc),
+            ):
+                series[variable].append({"time": at, "value": value})
+            moment += timedelta(minutes=5)
+        return [{"variable": v, "data": d} for v, d in series.items()]
 
     def scheduler(self, sn):
         return {
@@ -488,7 +521,9 @@ def opt_in(client, headers):
 
 
 def step(client, headers, n):
-    resp = client.post("/api/control/test", json={"step": n}, headers=headers)
+    # Step 5 starts a real charge, which the user allows on the page.
+    body = {"step": n, "allow_charge": True} if n == 5 else {"step": n}
+    resp = client.post("/api/control/test", json=body, headers=headers)
     assert resp.status_code == 200, resp.text
     return resp.json()
 
@@ -535,7 +570,23 @@ def test_write_test_ladder_then_apply_clear_restore(client, headers, inverter):
     assert removed["status"] == "ok", removed["message"]
     assert inverter.groups == original
     status = client.get("/api/control", headers=headers).json()
-    assert status["test_level"] == 4 and status["can_apply"] is True
+    assert status["test_level"] == 4 and status["can_apply"] is False
+    assert client.post("/api/control/apply", json=apply, headers=headers).status_code == 409
+
+    # Step 5's live charge must be seen charging the battery, which step 6 checks.
+    assert step(client, headers, 5)["status"] == "ok"
+    status = client.get("/api/control", headers=headers).json()
+    assert status["test_level"] == 5 and status["can_apply"] is False
+    resp = client.post("/api/control/apply", json=apply, headers=headers)
+    assert resp.status_code == 409 and "step 6" in resp.json()["detail"]
+    with pytest.MonkeyPatch.context() as m:
+        later(m, minutes=60)
+        checked = step(client, headers, 6)
+    assert checked["status"] == "ok", checked["message"]
+    assert "charged from the grid at up to 500 W" in checked["message"]
+    assert inverter.groups == original
+    status = client.get("/api/control", headers=headers).json()
+    assert status["test_level"] == 6 and status["can_apply"] is True
     assert status["can_auto_apply"] is False  # needs a manual apply first
 
     # Auto-apply stays locked until a plan has been applied by hand.
@@ -652,6 +703,209 @@ def test_write_test_keeps_the_whole_day_covered_when_fox_drops_its_default(
         )
 
 
+def planners_whole_day():
+    """The schedule the planner leaves after a night's apply (whole-day control): every minute
+    has a period, with no all-day default and no free gap, as on the owner's inverter in
+    December 2026."""
+    levels = {"fdSoc": 10, "fdPwr": 0, "minSocOnGrid": 10, "pvLimit": 20000}
+    return [
+        group((0, 0), (1, 59), "SelfUse", **levels),
+        group((2, 0), (4, 59), "ForceCharge", fdSoc=95, fdPwr=6000, minSocOnGrid=10),
+        group((5, 0), (23, 59), "SelfUse", **levels),
+    ]
+
+
+def test_write_test_fits_inside_the_planners_whole_day_schedule(
+    client, headers, inverter, monkeypatch
+):
+    # On the live site on 8 December 2026 step 3 failed with "There's no free 10-minute gap":
+    # since whole-day control every minute has one of the planner's own periods. The test
+    # period now goes inside a self-use period, and removing it joins that period up again.
+    inverter.groups = planners_whole_day()
+    original = copy.deepcopy(inverter.groups)
+    opt_in(client, headers)
+    for n in (1, 2):
+        assert step(client, headers, n)["status"] == "ok"
+    added = step(client, headers, 3)
+    assert added["status"] == "ok", added["message"]
+    periods = [Period.from_fox(g) for g in inverter.groups]
+    assert len(periods) == 5
+    assert {m for p in periods for m in range(p.start, p.end + 1)} == set(range(24 * 60))
+    # The night's charge isn't touched.
+    assert original[1] in inverter.groups
+    removed = step(client, headers, 4)
+    assert removed["status"] == "ok", removed["message"]
+    assert inverter.groups == original
+
+    live = step(client, headers, 5)
+    assert live["status"] == "ok", live["message"]
+    later(monkeypatch, minutes=60)  # step 6 waits for the live charge to finish
+    assert step(client, headers, 6)["status"] == "ok"
+    assert inverter.groups == original
+
+
+def later(monkeypatch, minutes):
+    """Run the API as if `minutes` had passed."""
+    real = datetime
+
+    class Later(real):
+        @classmethod
+        def now(cls, tz=None):
+            return real.now(tz) + timedelta(minutes=minutes)
+
+    monkeypatch.setattr(control_api, "datetime", Later)
+
+
+def pass_write_test(client, headers):
+    """Steps 1 to 6, checking the live charge once it has finished: Apply unlocks."""
+    for n in (1, 2, 3, 4, 5):
+        assert step(client, headers, n)["status"] == "ok"
+    with pytest.MonkeyPatch.context() as m:
+        later(m, minutes=60)
+        assert step(client, headers, 6)["status"] == "ok"
+
+
+def live_charge(client, headers, inverter):
+    """Steps 1 to 5: the live charge is on the inverter. Returns its period."""
+    opt_in(client, headers)
+    for n in (1, 2, 3, 4, 5):
+        assert step(client, headers, n)["status"] == "ok"
+    return Period.from_fox(next(g for g in inverter.groups if g["workMode"] == "ForceCharge"))
+
+
+def test_live_charge_cant_be_removed_until_it_has_finished(client, headers, inverter, monkeypatch):
+    # 21 December 2026: step 5 was marked optional and step 6 could remove the live charge
+    # before it ran, so it was never seen to start and stop.
+    test = live_charge(client, headers, inverter)
+    status = client.get("/api/control", headers=headers).json()
+    until = datetime.fromisoformat(status["test_live_until"])
+    # The system is on UTC: it unlocks once the period has ended and Fox has its readings.
+    ends = until - testing.READINGS_DELAY
+    assert ends.hour * 60 + ends.minute == test.end + 1
+    assert until > datetime.now(timezone.utc)
+
+    # Neither removal step takes it out early, and nothing is written.
+    writes = len(inverter.writes)
+    for n in (4, 6):
+        resp = client.post("/api/control/test", json={"step": n}, headers=headers)
+        assert resp.status_code == 409
+        assert "runs until" in resp.json()["detail"]
+    assert len(inverter.writes) == writes
+
+    later(monkeypatch, minutes=60)
+    status = client.get("/api/control", headers=headers).json()
+    assert status["test_live_until"] is None  # finished
+    assert step(client, headers, 6)["status"] == "ok"
+    status = client.get("/api/control", headers=headers).json()
+    assert status["test_level"] == 6 and status["test_periods"] == []
+    assert status["can_apply"] is True
+
+
+def test_the_live_charge_needs_the_users_say_so(client, headers, inverter):
+    opt_in(client, headers)
+    for n in (1, 2, 3, 4):
+        assert step(client, headers, n)["status"] == "ok"
+    writes = len(inverter.writes)
+    resp = client.post("/api/control/test", json={"step": 5}, headers=headers)
+    assert resp.status_code == 409 and "Allow it first" in resp.json()["detail"]
+    assert len(inverter.writes) == writes
+
+
+def test_a_full_battery_warns_that_the_live_charge_cant_be_done_now(client, headers, inverter):
+    # 21 December 2026: with no room in the battery the test can't show a charge, so the user
+    # is warned before step 5, and the step isn't run or logged as failed.
+    opt_in(client, headers)
+    for n in (1, 2, 3, 4):
+        assert step(client, headers, n)["status"] == "ok"
+    check = client.get("/api/control/test/live-check", headers=headers).json()
+    assert check == {"ready": True, "message": None}
+
+    inverter.soc = 97
+    check = client.get("/api/control/test/live-check", headers=headers).json()
+    assert check["ready"] is False
+    assert "97%" in check["message"] and "can't be done now" in check["message"]
+    writes = len(inverter.writes)
+    logged = len(client.get("/api/control", headers=headers).json()["actions"])
+    resp = client.post("/api/control/test", json={"step": 5, "allow_charge": True}, headers=headers)
+    assert resp.status_code == 409 and resp.json()["detail"] == check["message"]
+    assert len(inverter.writes) == writes
+    status = client.get("/api/control", headers=headers).json()
+    assert len(status["actions"]) == logged  # a warning, not a failed step
+    assert status["test_level"] == 4 and status["test_periods"] == []
+
+    inverter.soc = 94
+    assert client.get("/api/control/test/live-check", headers=headers).json()["ready"] is True
+
+
+def test_step_6_fails_when_the_battery_didnt_charge(client, headers, inverter):
+    original = copy.deepcopy(inverter.groups)
+    live_charge(client, headers, inverter)
+    inverter.charges = False  # the period was stored, but the inverter didn't act on it
+    with pytest.MonkeyPatch.context() as m:
+        later(m, minutes=60)
+        result = step(client, headers, 6)
+    assert result["status"] == "failed"
+    assert "didn't charge from the grid" in result["message"]
+    # It's removed all the same, and the test goes back to step 5.
+    assert inverter.groups == original
+    status = client.get("/api/control", headers=headers).json()
+    assert status["test_level"] == 5 and status["test_periods"] == []
+    assert status["can_apply"] is False
+
+    # Run again, and seen charging, it passes.
+    inverter.charges = True
+    assert step(client, headers, 5)["status"] == "ok"
+    with pytest.MonkeyPatch.context() as m:
+        later(m, minutes=60)
+        assert step(client, headers, 6)["status"] == "ok"
+    assert client.get("/api/control", headers=headers).json()["can_apply"] is True
+
+
+def test_step_6_waits_for_foxs_readings(client, headers, inverter, monkeypatch):
+    live_charge(client, headers, inverter)
+    inverter.readings = False
+    later(monkeypatch, minutes=60)
+    writes = len(inverter.writes)
+    result = step(client, headers, 6)
+    assert result["status"] == "failed" and "no readings" in result["message"]
+    assert len(inverter.writes) == writes  # nothing removed, so it can be checked again
+    inverter.readings = True
+    assert step(client, headers, 6)["status"] == "ok"
+
+
+def test_test_period_never_goes_inside_a_forced_period():
+    schedule = Schedule.from_fox(FakeInverter(planners_whole_day()).scheduler("x"))
+    # 02:00 is inside the night's force charge, so the first place is after it, with self-use
+    # left on both sides.
+    test = testing._test_period(schedule, "UTC", utc(2026, 12, 8, 2, 0), timedelta(hours=6))
+    assert test.start == 5 * 60 + 5
+    # With only 30 minutes to look in, all of it inside the charge, there's nowhere.
+    with pytest.raises(service.ControlError):
+        testing._test_period(schedule, "UTC", utc(2026, 12, 8, 2, 0), timedelta(minutes=30))
+
+
+def test_write_test_can_start_again(client, headers, inverter):
+    opt_in(client, headers)
+    for n in (1, 2, 3):
+        assert step(client, headers, n)["status"] == "ok"
+    # Not while a test period is on the inverter: it would be forgotten.
+    resp = client.post("/api/control/test/reset", headers=headers)
+    assert resp.status_code == 409
+    assert "test period" in resp.json()["detail"]
+    assert step(client, headers, 4)["status"] == "ok"
+
+    resp = client.post("/api/control/test/reset", headers=headers)
+    assert resp.status_code == 200, resp.text
+    status = resp.json()
+    assert status["test_level"] == 0 and status["can_apply"] is False
+    assert not any(s["passed"] for s in status["test_steps"])
+    assert status["actions"][0]["kind"] == "test"
+    assert "started again" in status["actions"][0]["message"]
+    writes = len(inverter.writes)
+    assert step(client, headers, 1)["status"] == "ok"
+    assert len(inverter.writes) == writes  # resetting and step 1 write nothing
+
+
 def test_read_back_waits_for_fox_to_catch_up(client, headers, inverter, monkeypatch):
     # D15: twice on 5 November 2026 the read straight after a write showed Fox's old copy,
     # and a read a minute later showed the write exactly as sent. A good write was logged as
@@ -735,8 +989,7 @@ def test_nightly_applies_once_in_the_evening(client, headers, inverter, weather)
     from app.database import get_session_factory
 
     opt_in(client, headers)
-    for n in (1, 2, 3, 4):
-        step(client, headers, n)
+    pass_write_test(client, headers)
     preview = client.get("/api/control/preview", headers=headers).json()
     client.post("/api/control/apply", json={"fingerprint": preview["fingerprint"]}, headers=headers)
     client.put("/api/control", json={"enabled": True, "auto_apply": True}, headers=headers)
@@ -773,8 +1026,7 @@ def test_nightly_applies_once_in_the_evening(client, headers, inverter, weather)
 
 def unlock_apply(client, headers):
     opt_in(client, headers)
-    for n in (1, 2, 3, 4):
-        step(client, headers, n)
+    pass_write_test(client, headers)
 
 
 def test_send_at_the_last_minute_needs_the_server_to_send_it(client, headers, inverter):
@@ -793,10 +1045,9 @@ def test_send_at_the_last_minute_sends_once_when_the_plan_locks(
 
     monkeypatch.setattr(settings, "auto_apply", True)
     opt_in(client, headers)
-    # Locked until the write test reaches step 4.
+    # Locked until the write test reaches step 5.
     assert client.post("/api/control/last-minute", headers=headers).status_code == 409
-    for n in (1, 2, 3, 4):
-        step(client, headers, n)
+    pass_write_test(client, headers)
     status = client.post("/api/control/last-minute", headers=headers).json()
     assert status["can_send_last_minute"] is True
     day = status["last_minute_day"]

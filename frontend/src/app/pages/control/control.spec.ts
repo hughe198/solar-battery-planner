@@ -152,7 +152,7 @@ describe('Control', () => {
     expect(req.request.body).toEqual({ enabled: true, accept: true });
   });
 
-  it('runs the write test in order and keeps apply locked until step 4', () => {
+  it('runs the write test in order and keeps apply locked until step 6', () => {
     const fixture = render({ ...OFF, enabled: true, test_level: 1 });
     const el = fixture.nativeElement as HTMLElement;
     const run = Array.from(el.querySelectorAll('button')).find((b) =>
@@ -169,7 +169,122 @@ describe('Control', () => {
       b.textContent?.includes('Authorise and send'),
     )!;
     expect(apply.disabled).toBe(true);
-    expect(el.textContent).toContain('Pass the write test up to step 4');
+    expect(el.textContent).toContain('Pass the write test up to step 6');
+  });
+
+  it('starts the write test again once confirmed, but not while a test period is on', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const fixture = render({ ...OFF, enabled: true, test_level: 2, writes_allowed: false });
+    const el = fixture.nativeElement as HTMLElement;
+    const again = () =>
+      Array.from(el.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Start the test again'),
+      )!;
+    // It writes nothing, so it works with writes switched off.
+    expect(again().disabled).toBe(false);
+    again().click();
+    expect(confirm).toHaveBeenCalled();
+    http
+      .expectOne((r) => r.url === '/api/control/test/reset' && r.method === 'POST')
+      .flush({ ...OFF, enabled: true, test_level: 0 });
+    fixture.detectChanges();
+    expect(el.textContent).toContain('Run step 1');
+    expect(again()).toBeUndefined(); // nothing to start again
+
+    fixture.componentInstance.status.set({
+      ...OFF,
+      enabled: true,
+      test_level: 3,
+      test_periods: [
+        {
+          start: '05:05',
+          end: '05:15',
+          work_mode: 'ForceCharge',
+          charge_to_percent: 100,
+          power_w: 500,
+          min_soc_percent: 10,
+        },
+      ],
+    });
+    fixture.detectChanges();
+    expect(again().disabled).toBe(true);
+  });
+
+  it('waits for the live test charge to finish before removing it', () => {
+    const live = {
+      start: '16:05',
+      end: '16:15',
+      work_mode: 'ForceCharge',
+      charge_to_percent: 100,
+      power_w: 500,
+      min_soc_percent: 10,
+    };
+    const until = new Date(Date.now() + 8 * 60_000).toISOString();
+    const fixture = render({
+      ...OFF,
+      enabled: true,
+      test_level: 5,
+      test_periods: [live],
+      test_live_until: until,
+    });
+    const el = fixture.nativeElement as HTMLElement;
+    const run = () =>
+      Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('Run step'))!;
+    expect(el.textContent).not.toContain('Optional');
+    expect(run().textContent).toContain('Run step 6');
+    expect(run().disabled).toBe(true);
+    expect(el.textContent).toContain('The live test charge is on');
+    // Apply stays locked until step 6 has seen it charge.
+    expect(fixture.componentInstance.applyLocked(fixture.componentInstance.status()!)).toContain(
+      'up to step 6',
+    );
+
+    // Once it has finished the server stops reporting it, and step 6 can run.
+    fixture.componentInstance.status.set({
+      ...OFF,
+      enabled: true,
+      test_level: 5,
+      test_periods: [live],
+    });
+    fixture.detectChanges();
+    expect(run().disabled).toBe(false);
+    expect(el.textContent).not.toContain('The live test charge is on');
+  });
+
+  it('warns when the battery has no room, and runs the live charge only once allowed', () => {
+    const confirm = vi.spyOn(window, 'confirm');
+    // Step 6 found no charge and removed the period: the test is back at step 5.
+    const fixture = render({ ...OFF, enabled: true, test_level: 5 });
+    const el = fixture.nativeElement as HTMLElement;
+    const run = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('run step 5'),
+    )!;
+    expect(run.textContent).toContain('Allow the live charge');
+    expect(el.textContent).toContain("wasn't seen charging your battery");
+
+    // A full battery: the user is warned, and isn't asked to allow a charge.
+    run.click();
+    http
+      .expectOne('/api/control/test/live-check')
+      .flush({ ready: false, message: "Your battery is at 97%. The test can't be done now." });
+    fixture.detectChanges();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(el.textContent).toContain("The test can't be done now");
+    expect(run.disabled).toBe(false);
+
+    confirm.mockReturnValue(false);
+    run.click();
+    http.expectOne('/api/control/test/live-check').flush({ ready: true, message: null });
+    fixture.detectChanges();
+    expect(confirm).toHaveBeenCalled();
+    http.expectNone('/api/control/test');
+    expect(el.textContent).not.toContain("The test can't be done now");
+
+    confirm.mockReturnValue(true);
+    run.click();
+    http.expectOne('/api/control/test/live-check').flush({ ready: true, message: null });
+    const req = http.expectOne('/api/control/test');
+    expect(req.request.body).toEqual({ step: 5, allow_charge: true });
   });
 
   it('only lets the read-only step run while the server blocks writes', () => {
@@ -251,7 +366,7 @@ describe('Control', () => {
   });
 
   it('lists every call and sends nothing until the user authorises them', () => {
-    const fixture = render({ ...OFF, enabled: true, test_level: 4, can_apply: true });
+    const fixture = render({ ...OFF, enabled: true, test_level: 6, can_apply: true });
     fixture.componentInstance.loadPreview();
     http.expectOne('/api/control/preview').flush(PROPOSAL);
     fixture.detectChanges();
@@ -271,7 +386,7 @@ describe('Control', () => {
   });
 
   it('says so when nothing would change the inverter', () => {
-    const fixture = render({ ...OFF, enabled: true, test_level: 4, can_apply: true });
+    const fixture = render({ ...OFF, enabled: true, test_level: 6, can_apply: true });
     fixture.componentInstance.loadPreview();
     http.expectOne('/api/control/preview').flush({ ...PROPOSAL, calls: [PROPOSAL.calls[0]] });
     fixture.detectChanges();
@@ -281,7 +396,7 @@ describe('Control', () => {
   });
 
   it('applies exactly the previewed schedule once authorised', () => {
-    const fixture = render({ ...OFF, enabled: true, test_level: 4, can_apply: true });
+    const fixture = render({ ...OFF, enabled: true, test_level: 6, can_apply: true });
     fixture.componentInstance.loadPreview();
     http.expectOne('/api/control/preview').flush(PROPOSAL);
     fixture.detectChanges();
@@ -324,7 +439,7 @@ describe('Control', () => {
     fixture.detectChanges();
   }
 
-  const READY: InverterControl = { ...OFF, enabled: true, test_level: 4, can_apply: true };
+  const READY: InverterControl = { ...OFF, enabled: true, test_level: 6, can_apply: true };
   const TONIGHT = {
     day: '2026-11-11',
     locks_at: '2026-11-10T23:20:00Z',

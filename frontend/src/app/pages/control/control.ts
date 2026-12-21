@@ -1,8 +1,8 @@
 import { DatePipe, DecimalPipe, JsonPipe } from '@angular/common';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
-import { Observable } from 'rxjs';
+import { EMPTY, Observable, switchMap } from 'rxjs';
 import { ControlService } from '../../core/control.service';
 import { errorMessage } from '../../core/errors';
 import {
@@ -29,9 +29,9 @@ export const STEP_DETAILS: Record<number, string> = {
   1: 'Reads your schedule from Fox ESS and saves it as the starting point. Nothing is written.',
   2: 'Writes your schedule back exactly as it was read, then reads it again. Nothing should change.',
   3: 'Adds a 10-minute force charge at 500 W, at least 3 hours away so it never runs, and reads it back. Check it appears in the Fox app.',
-  4: 'Removes the test period and checks your schedule matches step 1 exactly. Passing unlocks applying the plan.',
-  5: 'Optional: adds a 10-minute force charge at 500 W starting in about 5 minutes. Watch the battery charge in the Fox app.',
-  6: 'Removes the live test period and checks your schedule matches step 1 again.',
+  4: 'Removes the test period and checks your schedule matches step 1 exactly.',
+  5: 'Once you allow it, adds a real 10-minute force charge at 500 W starting in about 5 minutes. Watch the battery charge in the Fox app, and stop when it ends. Not run when the battery is 95% or fuller.',
+  6: "A few minutes after the live charge ends, checks Fox's readings that the battery charged from the grid, then removes it and checks your schedule matches step 1 again. Passes only if the charge was seen, and passing unlocks applying the plan.",
 };
 
 /** How tonight's charge reaches the inverter. */
@@ -62,6 +62,7 @@ const KIND_LABELS: Record<ControlActionKind, string> = {
 export class Control implements OnInit {
   private readonly control = inject(ControlService);
   private readonly plans = inject(PlanService);
+  private readonly destroyRef = inject(DestroyRef);
   readonly system = toSignal(inject(SystemService).get());
 
   readonly status = signal<InverterControl | null>(null);
@@ -82,6 +83,8 @@ export class Control implements OnInit {
   });
   readonly last = signal<ControlAction | null>(null);
   readonly busy = signal(false);
+  /** Why the live charge test can't be done now (the battery has no room for it). */
+  readonly liveWarning = signal<string | null>(null);
   readonly error = signal<string | null>(null);
   readonly accepted = signal(false);
   /** The user has read the calls in the current preview and authorised them. */
@@ -97,10 +100,18 @@ export class Control implements OnInit {
     const s = this.status();
     if (!s) return null;
     if (s.test_level >= 6) return null;
-    if (s.test_level === 5) return 6;
+    // After step 5, step 6 checks the live charge; if it wasn't seen, step 5 runs again.
+    if (s.test_level === 5) return s.test_periods.length ? 6 : 5;
     return s.test_level + 1;
   });
-  readonly testDone = computed(() => (this.status()?.test_level ?? 0) >= 4);
+  readonly testDone = computed(() => (this.status()?.test_level ?? 0) >= 6);
+  /** Now, ticking, so the removal step unlocks when the live charge ends. */
+  private readonly clock = signal(Date.now());
+  /** When step 6 can check step 5's live charge, while that's still to come. */
+  readonly liveUntil = computed(() => {
+    const until = this.status()?.test_live_until;
+    return until && new Date(until).getTime() > this.clock() ? until : null;
+  });
 
   /** When the plan locks, as saved, and the choice being edited. */
   readonly lock = signal<PlanLock | null>(null);
@@ -191,6 +202,8 @@ export class Control implements OnInit {
   ngOnInit(): void {
     this.refresh();
     this.loadLock();
+    const tick = setInterval(() => this.clock.set(Date.now()), 5000);
+    this.destroyRef.onDestroy(() => clearInterval(tick));
   }
 
   private loadLock(): void {
@@ -229,12 +242,20 @@ export class Control implements OnInit {
   /** Why "send at the last minute" isn't available, or null when it is. */
   lastMinuteBlocked(s: InverterControl): string | null {
     if (s.can_send_last_minute) return null;
-    if (!s.can_apply) return 'Pass the write test up to step 4 to unlock this.';
+    if (!s.can_apply) return this.applyLocked(s);
     if (!s.writes_allowed) return 'Writes to inverters are switched off on this server.';
     return (
       "This server doesn't run the automatic apply (SBP_AUTO_APPLY), which is what sends it " +
       'at the last minute. Use Authorise and send instead.'
     );
+  }
+
+  /** Why applying the plan is locked by the write test. */
+  applyLocked(s: InverterControl): string {
+    if (s.test_level >= 6 && s.test_periods.length) {
+      return 'Remove the test period on your inverter to unlock this.';
+    }
+    return 'Pass the write test up to step 6 to unlock this.';
   }
 
   /** "23:20" today, otherwise "23:20 Wednesday", in the system's time zone. */
@@ -267,6 +288,7 @@ export class Control implements OnInit {
         this.error.set(errorMessage(err));
         this.busy.set(false);
       },
+      complete: () => this.busy.set(false), // also when nothing was sent
     });
   }
 
@@ -295,10 +317,40 @@ export class Control implements OnInit {
   }
 
   runStep(step: number): void {
-    if (step === 5 && !confirm('Start a real 10-minute charge at 500 W in about 5 minutes?')) {
+    if (step !== 5) {
+      this.run(this.control.testStep(step), this.afterWrite);
       return;
     }
-    this.run(this.control.testStep(step), this.afterWrite);
+    // The live charge: first check the battery has room for it, warning if not, then ask the
+    // user to allow it.
+    this.liveWarning.set(null);
+    const live = this.control.liveCheck().pipe(
+      switchMap((check) => {
+        if (!check.ready) {
+          this.liveWarning.set(check.message);
+          return EMPTY;
+        }
+        const allowed = confirm(
+          'Allow a real 10-minute charge from the grid at 500 W, starting in about 5 minutes? ' +
+            "Watch it in the Fox app. Step 6 then checks Fox's readings that the battery charged.",
+        );
+        return allowed ? this.control.testStep(5, true) : EMPTY;
+      }),
+    );
+    this.run(live, this.afterWrite);
+  }
+
+  /** Back to step 1, e.g. after a step failed partway. Writes nothing to the inverter. */
+  resetTest(): void {
+    if (
+      !confirm(
+        'Start the write test again from step 1? Applying the plan locks until step 6 passes ' +
+          'again, and any automatic send is turned off. Nothing is written to your inverter.',
+      )
+    ) {
+      return;
+    }
+    this.run(this.control.resetTest(), (s) => this.status.set(s));
   }
 
   /** Trust ladder stage 3: one read, nothing written, logged for tonight's charge. */
