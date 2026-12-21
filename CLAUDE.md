@@ -16,17 +16,23 @@ See `README.md` for what the project does and how to run it.
       Local `backend/.env` writes are off. 21 Dec: live charge write test (#31) deployed
       (`20261221-133723-8b4cc9a`); on the live site step 6 passed (grid charge up to 729 W,
       14:10–14:20) and the first Apply by hand wrote ForceCharge 02:00–04:59 to 81%, read back
-      as written. The inverter repeats its last write each night, so don't Restore. Next:
+      as written. Service healthy; previous release `20261220-231605-a9d4dd0` (PR #30's branch)
+      is the rollback target. The inverter repeats its last write each night, so don't Restore.
+      Next:
       1. Hugh to confirm stage 0: goldens S2, S3, S5 (shown 6 Dec), then record it in
-         `docs/inverter-trust-ladder.md`.
+         `docs/inverter-trust-ladder.md`. The write test changes (#30, #31) touch
+         `backend/app/control/`, so confirm their stage 0 with D16's.
       2. Local: turn Inverter control off on the Automation page next time it runs (logged).
       3. Live site: check the saved "original" schedule (may still be 8 Nov's 80% charge; if so,
          control off/on to re-save). Write test and one Apply by hand done 21 Dec.
-      4. Two dry-run nights and a supervised no-charge night (L9) for D16, then 3–5 nights of
+      4. Tidy: PR #30 (`claude/write-test-whole-day`, worktree `E:\Large_project\sbp-write-test`)
+         is superseded by #31, which holds all its code: close it and remove the worktree.
+      5. Two dry-run nights and a supervised no-charge night (L9) for D16, then 3–5 nights of
          "send at lock" (`SBP_AUTO_APPLY=true` needs a sudo line), then every night.
-- [ ] **Algorithm lab** (next; `lab/`, `backend/lab/`, committed in #32). Agreed 6 Dec: (a) bench a winter afternoon top-up (buy at the 25.75p day
-      rate before the 16:00 peak if the battery will run short; meter shows only 20 Oct and 5 Nov
-      short since the planner took over, ~27p). **Benched 8 Dec** (`lab.topup`): hindsight ceiling
+- [ ] **Algorithm lab** (next; `lab/`, `backend/lab/`, merged in #32). Agreed 6 Dec: (a)
+      bench a winter afternoon top-up (buy at the 25.75p day rate before the 16:00 peak if the
+      battery will run short; meter shows only 20 Oct and 5 Nov short since the planner took
+      over, ~27p). **Benched 8 Dec** (`lab.topup`): hindsight ceiling
       +32p over 1 Oct–22 Nov, so it isn't worth building yet; rerun on December–January data
       from the server; (b) review forced discharge. **Done 8 Dec:** export is capped at 5 kW
       (battery and solar), which changes almost nothing (+£28.76 ceiling). The +£31 wasn't a
