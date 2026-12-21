@@ -22,8 +22,7 @@ See `README.md` for what the project does and how to run it.
          control off/on to re-save), write tests to step 6 (live charge), one Apply by hand.
       4. Two dry-run nights and a supervised no-charge night (L9) for D16, then 3–5 nights of
          "send at lock" (`SBP_AUTO_APPLY=true` needs a sudo line), then every night.
-- [ ] **Algorithm lab** (next; `lab/`, `backend/lab/`, uncommitted, so deploy needs
-      `-AllowDirty`). Agreed 6 Dec: (a) bench a winter afternoon top-up (buy at the 25.75p day
+- [ ] **Algorithm lab** (next; `lab/`, `backend/lab/`, committed in #32). Agreed 6 Dec: (a) bench a winter afternoon top-up (buy at the 25.75p day
       rate before the 16:00 peak if the battery will run short; meter shows only 20 Oct and 5 Nov
       short since the planner took over, ~27p). **Benched 8 Dec** (`lab.topup`): hindsight ceiling
       +32p over 1 Oct–22 Nov, so it isn't worth building yet; rerun on December–January data
