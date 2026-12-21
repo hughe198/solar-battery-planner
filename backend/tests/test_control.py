@@ -541,7 +541,10 @@ def test_control_is_off_by_default_and_needs_explicit_consent(client, headers, i
     assert inverter.writes == []
 
 
-def test_write_test_ladder_then_apply_clear_restore(client, headers, inverter):
+def test_write_test_ladder_then_apply_clear_restore(client, headers, inverter, monkeypatch):
+    # 21 December 2026: run from 13:00 to 15:55 UTC, step 3 landed inside the 16:00-18:59
+    # period and split it. Starting at 06:00, it lands at 09:00 in free time.
+    clock_at(monkeypatch, hour=6)
     opt_in(client, headers)
     original = copy.deepcopy(inverter.groups)
 
@@ -745,15 +748,23 @@ def test_write_test_fits_inside_the_planners_whole_day_schedule(
 
 
 def later(monkeypatch, minutes):
-    """Run the API as if `minutes` had passed."""
-    real = datetime
+    """Run the API as if `minutes` had passed, from its clock as it stands (`clock_at` too)."""
+    base = control_api.datetime
 
-    class Later(real):
+    class Later(base):
         @classmethod
         def now(cls, tz=None):
-            return real.now(tz) + timedelta(minutes=minutes)
+            return base.now(tz) + timedelta(minutes=minutes)
 
     monkeypatch.setattr(control_api, "datetime", Later)
+
+
+def clock_at(monkeypatch, hour):
+    """Run the API's clock from `hour`:00 UTC today, so where the test periods land doesn't
+    depend on when the tests run."""
+    real = datetime.now(timezone.utc)
+    start = real.replace(hour=hour, minute=0, second=0, microsecond=0)
+    later(monkeypatch, (start - real) / timedelta(minutes=1))
 
 
 def pass_write_test(client, headers):
