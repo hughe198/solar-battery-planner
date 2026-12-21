@@ -534,6 +534,12 @@ export interface DryRun {
   proposal: ControlProposal;
 }
 
+/** Whether the live charge test (step 5) can be done now, and if not, why. */
+export interface LiveCheck {
+  ready: boolean;
+  message: string | null;
+}
+
 export interface InverterControl {
   connected: boolean;
   enabled: boolean;
@@ -559,6 +565,8 @@ export interface InverterControl {
   original_enabled: boolean | null;
   planner_periods: SchedulePeriod[];
   test_periods: SchedulePeriod[];
+  /** When step 5's live charge ends, while it's still to finish; removing it waits until then. */
+  test_live_until?: string | null;
   actions: ControlAction[];
   /** The next charge night; null until control is on. */
   tonight?: Tonight | null;

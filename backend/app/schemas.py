@@ -708,6 +708,9 @@ class ControlStatusOut(BaseModel):
     original_enabled: bool | None
     planner_periods: list[PeriodOut]
     test_periods: list[PeriodOut]
+    # When step 6 can check step 5's live charge (a few minutes after it ends, when Fox has
+    # its readings), while that's still to come.
+    test_live_until: datetime | None = None
     actions: list[ControlActionOut]
     tonight: TonightOut | None = None
     # Trust ladder stage 6: the last few charge nights, newest first, and how many good ones
@@ -715,7 +718,7 @@ class ControlStatusOut(BaseModel):
     recent_nights: list[RecentNightOut] = []
     recent_nights_needed: int = 7
 
-    _as_utc = field_validator("consented_at", "original_saved_at")(_utc)
+    _as_utc = field_validator("consented_at", "original_saved_at", "test_live_until")(_utc)
 
 
 class ControlSettingsIn(BaseModel):
@@ -773,8 +776,17 @@ class ApplyIn(BaseModel):
     start_soc_percent: float | None = Field(default=None, ge=0, le=100)
 
 
+class LiveCheckOut(BaseModel):
+    """Whether the live charge test (step 5) can be done now, and if not, why."""
+
+    ready: bool
+    message: str | None = None
+
+
 class TestStepIn(BaseModel):
     step: int = Field(ge=1, le=6)
+    # Step 5 starts a real charge from the grid: the user must allow it.
+    allow_charge: bool = False
 
 
 class UsageExpectationIn(BaseModel):

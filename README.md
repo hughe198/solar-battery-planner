@@ -464,8 +464,9 @@ the old `/inverter` link redirects there).
   **Restore** puts that back and turns off the nightly apply, so the planner leaves the inverter
   alone until the user turns it on again. **Remove planner periods** takes out only the planner's
   forced periods; their times run in self-use.
-- A six-step write test must reach step 4 before Apply unlocks, and auto-apply also needs one good
-  manual apply. See [the test protocol](docs/inverter-control-test-protocol.md).
+- A six-step write test must pass step 6 before Apply unlocks: a live 10-minute charge the user
+  allows, which Fox's readings show charging the battery from the grid. Apply also needs no test
+  period left on the inverter, and auto-apply also needs one good manual apply. See [the test protocol](docs/inverter-control-test-protocol.md).
 - **Plan lock** (`app/planner/locking.py`): the next charge's plan follows each new forecast and
   reading until it locks, then is kept (`locked_plans`) and shown and applied as it was. It locks
   10 minutes before the cheap window opens, or at a local time the user sets on the Automation

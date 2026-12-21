@@ -1,7 +1,7 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
-import { ControlAction, ControlProposal, DryRun, InverterControl } from './models';
+import { ControlAction, ControlProposal, DryRun, InverterControl, LiveCheck } from './models';
 
 /** Opt-in control of the user's Fox ESS inverter. Only `apply`, `clear`, `restore` and test
  * steps 2 to 6 write to the inverter. */
@@ -61,7 +61,19 @@ export class ControlService {
     return this.http.post<DryRun>('/api/control/dry-run', {});
   }
 
-  testStep(step: number): Observable<ControlAction> {
-    return this.http.post<ControlAction>('/api/control/test', { step });
+  /** Whether the battery has room for the live charge test now. Only reads. */
+  liveCheck(): Observable<LiveCheck> {
+    return this.http.get<LiveCheck>('/api/control/test/live-check');
+  }
+
+  /** Step 5 starts a real charge, so it is sent only with the user's say-so. */
+  testStep(step: number, allowCharge = false): Observable<ControlAction> {
+    const body = allowCharge ? { step, allow_charge: true } : { step };
+    return this.http.post<ControlAction>('/api/control/test', body);
+  }
+
+  /** Start the write test again from step 1. Writes nothing to the inverter. */
+  resetTest(): Observable<InverterControl> {
+    return this.http.post<InverterControl>('/api/control/test/reset', {});
   }
 }

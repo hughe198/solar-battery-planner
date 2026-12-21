@@ -50,6 +50,7 @@ from app.schemas import (
     DryRunOut,
     DryRunRequestOut,
     DryRunVerdictOut,
+    LiveCheckOut,
     PeriodOut,
     ProposalOut,
     RecentNightOut,
@@ -280,7 +281,7 @@ def _status(db: Session, system: System) -> ControlStatusOut:
         .limit(LOG_LENGTH)
     ).all()
     enabled = bool(control and control.enabled and system.fox_ess)
-    can_apply = enabled and level >= testing.UNLOCKS_APPLY
+    can_apply = enabled and control is not None and testing.apply_blocked(control) is None
     nights: dict = {}
     for run in db.scalars(
         select(ControlAction)
@@ -315,6 +316,7 @@ def _status(db: Session, system: System) -> ControlStatusOut:
         original_enabled=flag(original.get("enable")) if original else None,
         planner_periods=_periods(control.written_groups if control else None),
         test_periods=_periods(control.test_groups if control else None),
+        test_live_until=testing.live_until(control, datetime.now(timezone.utc)) if control else None,
         actions=[ControlActionOut.model_validate(a) for a in actions],
         tonight=_tonight(db, system, control),
         recent_nights=_recent_nights(db, system, control),
@@ -345,7 +347,7 @@ def update_settings(
             "Confirm you understand the planner will change your inverter's settings",
         )
     if body.enabled and body.auto_apply and not control.auto_apply:
-        if control.test_level < testing.UNLOCKS_APPLY or not _has_good_manual_apply(db, system):
+        if testing.apply_blocked(control) or not _has_good_manual_apply(db, system):
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
                 "Finish the write test and apply a plan by hand first",
@@ -529,11 +531,8 @@ def apply_plan(
     system = _system(user)
     control = _enabled(system)
     _require_writes()
-    if control.test_level < testing.UNLOCKS_APPLY:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"Pass the write test up to step {testing.UNLOCKS_APPLY} first",
-        )
+    if blocked := testing.apply_blocked(control):
+        raise HTTPException(status.HTTP_409_CONFLICT, blocked)
     client = _client(system, client_factory)
     plan, proposal = _plan_and_proposal(
         db, system, control, client, weather_client, body.start_soc_percent
@@ -591,11 +590,8 @@ def send_last_minute(
     system = _system(user)
     control = _enabled(system)
     _require_writes()
-    if control.test_level < testing.UNLOCKS_APPLY:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"Pass the write test up to step {testing.UNLOCKS_APPLY} first",
-        )
+    if blocked := testing.apply_blocked(control):
+        raise HTTPException(status.HTTP_409_CONFLICT, blocked)
     if not settings.auto_apply:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -694,8 +690,40 @@ def run_test_step(
             _client(system, client_factory),
             body.step,
             datetime.now(timezone.utc),
+            allow_charge=body.allow_charge,
         )
     except service.ControlError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
     db.commit()
     return action
+
+
+@router.get("/test/live-check", response_model=LiveCheckOut)
+def live_check(
+    user: User = Depends(current_user),
+    client_factory: Callable[[str], FoxEssClient] = Depends(get_control_client_factory),
+) -> LiveCheckOut:
+    """Whether the live charge test can be done now: the battery needs room to take it.
+    Asked before step 5, so the user is warned rather than the step failing. Only reads."""
+    system = _system(user)
+    _enabled(system)
+    why = testing.live_charge_blocked(
+        _client(system, client_factory), system.fox_ess.device_sn, datetime.now(timezone.utc)
+    )
+    return LiveCheckOut(ready=why is None, message=why)
+
+
+@router.post("/test/reset", response_model=ControlStatusOut)
+def reset_test(
+    user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> ControlStatusOut:
+    """Start the write test again from step 1. Writes nothing to the inverter, so it works
+    with writes switched off; refused while a test period is still on the inverter."""
+    system = _system(user)
+    control = _enabled(system)
+    try:
+        testing.reset(db, system, control)
+    except service.ControlError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
+    db.commit()
+    return _status(db, system)
