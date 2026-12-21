@@ -10,16 +10,18 @@ See `README.md` for what the project does and how to run it.
 - [x] **New layout and information priority:** rebuild the frontend phone first, with Home led by
       last night's charge and today's forecast, three-step explanations and weather explanations.
       See [the plan](Frontend_plan.md), and confirm its decisions with the user before starting.
-- [ ] **Hand automation over to the VPS** (now, status 6 Dec 2026). Done: D16 hold fix merged
+- [ ] **Hand automation over to the VPS** (now, status 21 Dec 2026). Done: D16 hold fix merged
       (#29) and deployed (`20261206-183351-6ed3d47`); server `SBP_INVERTER_WRITES=true`,
       `SBP_AUTO_APPLY=false`, nginx `proxy_read_timeout 120s` on `/api/`, restarted and healthy.
-      Local `backend/.env` writes are off. The inverter repeats its last write each night
-      (ForceCharge 02:00–04:59 to 95%), so don't Restore. Next:
+      Local `backend/.env` writes are off. 21 Dec: live charge write test (#31) deployed
+      (`20261221-133723-8b4cc9a`); on the live site step 6 passed (grid charge up to 729 W,
+      14:10–14:20) and the first Apply by hand wrote ForceCharge 02:00–04:59 to 81%, read back
+      as written. The inverter repeats its last write each night, so don't Restore. Next:
       1. Hugh to confirm stage 0: goldens S2, S3, S5 (shown 6 Dec), then record it in
          `docs/inverter-trust-ladder.md`.
       2. Local: turn Inverter control off on the Automation page next time it runs (logged).
       3. Live site: check the saved "original" schedule (may still be 8 Nov's 80% charge; if so,
-         control off/on to re-save), write tests to step 6 (live charge), one Apply by hand.
+         control off/on to re-save). Write test and one Apply by hand done 21 Dec.
       4. Two dry-run nights and a supervised no-charge night (L9) for D16, then 3–5 nights of
          "send at lock" (`SBP_AUTO_APPLY=true` needs a sudo line), then every night.
 - [ ] **Algorithm lab** (next; `lab/`, `backend/lab/`, committed in #32). Agreed 6 Dec: (a) bench a winter afternoon top-up (buy at the 25.75p day
