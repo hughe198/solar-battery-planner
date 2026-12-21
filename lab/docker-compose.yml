@@ -1,0 +1,49 @@
+# The algorithm lab. Run from the repository root, for example:
+#
+#   docker compose -f lab/docker-compose.yml run --rm snapshot
+#   docker compose -f lab/docker-compose.yml run --rm weather
+#   docker compose -f lab/docker-compose.yml run --rm bench --from 2026-09-22 --to 2026-11-19
+#
+# Safety: only the planner's code (backend/app, backend/lab) is mounted, never backend/.env,
+# so the containers have no Fox key, no credentials secret and writes off. The snapshot has
+# its Fox key removed, and the snapshot and bench containers have no network at all.
+
+x-lab: &lab
+  build:
+    context: ..
+    dockerfile: lab/Dockerfile
+  image: solar-battery-planner-lab
+  volumes:
+    - ../backend/app:/work/backend/app:ro
+    - ../backend/lab:/work/backend/lab:ro
+    - ./data:/work/lab/data
+  environment:
+    SBP_DATABASE_URL: sqlite:////work/lab/data/snapshot.db
+    SBP_INVERTER_WRITES: "false"
+    SBP_AUTO_APPLY: "false"
+    SBP_FOX_ESS_BASE_URL: http://fox.invalid
+    SBP_CREDENTIALS_SECRET: lab-only-not-a-real-secret
+    SBP_JWT_SECRET: lab-only-not-a-real-secret
+
+services:
+  # Copies backend/solar.db (read-only) into lab/data/snapshot.db, without the Fox key.
+  snapshot:
+    <<: *lab
+    network_mode: none
+    volumes:
+      - ../backend/app:/work/backend/app:ro
+      - ../backend/lab:/work/backend/lab:ro
+      - ./data:/work/lab/data
+      - ../backend/solar.db:/src/solar.db:ro
+    entrypoint: ["python", "-m", "lab.snapshot", "--source", "/src/solar.db"]
+
+  # Fetches the day-ahead weather forecasts once: the only lab container with a network.
+  weather:
+    <<: *lab
+    entrypoint: ["python", "-m", "lab.weather"]
+
+  # Replans and scores past nights. No network.
+  bench:
+    <<: *lab
+    network_mode: none
+    entrypoint: ["python", "-m", "lab.bench"]
