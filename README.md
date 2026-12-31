@@ -472,7 +472,10 @@ the old `/inverter` link redirects there).
   10 minutes before the cheap window opens, or at a local time the user sets on the Automation
   page (a set time after that counts as just before the window). Tonight and Home say when it
   locks. A plan nobody has asked for is locked on time by the auto-apply loop, or else the next
-  time it is asked for.
+  time it is asked for. Just before the loop locks a plan it syncs the latest half hours from Fox
+  ESS (today, and yesterday if it isn't stored in full), once a night, so the plan starts from
+  the battery's level at the lock time. If Fox fails, or a sync is already running, the plan
+  locks from the readings already stored, and the service log says so.
 - Auto-apply (`app/control/nightly.py`) runs each system once a night, from the moment its plan
   locks, and sends the locked plan. **Send at the last minute** asks for the same thing for one
   night only, without turning on full automation. Both need the loop running (`SBP_AUTO_APPLY`),
