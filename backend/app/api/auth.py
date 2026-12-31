@@ -2,10 +2,9 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
 from sqlalchemy import select
-
-from app.config import settings
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.database import get_db
 from app.importers.store import delete_imported_data
 from app.models import User

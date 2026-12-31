@@ -21,8 +21,8 @@ from app.models import (
     WeatherRecord,
 )
 from app.schemas import SystemIn, SystemOut, TariffIn, TariffPeriodOut, TariffPresetOut
-from app.tariffs import PRESETS, Preset
 from app.security import current_user
+from app.tariffs import PRESETS, Preset
 from app.weather.open_meteo import OpenMeteoClient
 
 router = APIRouter(prefix="/api/system", tags=["system"])

@@ -28,8 +28,6 @@ from app.control.schedule import Period, flag
 from app.crypto import decrypt
 from app.database import get_db
 from app.importers.fox_ess import FoxEssClient, FoxEssError, scheduler_set_body
-from app.planner.optimiser import PEAK_TOLERANCE_KWH
-from app.planner.replay import Replayer
 from app.models import (
     ControlAction,
     ControlActionKind,
@@ -39,6 +37,8 @@ from app.models import (
     System,
     User,
 )
+from app.planner.optimiser import PEAK_TOLERANCE_KWH
+from app.planner.replay import Replayer
 from app.schemas import (
     ApiCallOut,
     ApplyIn,

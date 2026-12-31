@@ -328,7 +328,9 @@ class Replayer:
         peak = peak_slots(prices)
         peak_kwh = float(sim.day_import_kwh[suggested][peak].sum()) if peak.any() else 0.0
 
-        pct = (lambda kwh: round(float(b.percent(kwh)), 1))
+        def pct(kwh: float) -> float:
+            return round(float(b.percent(kwh)), 1)
+
         s_pct, a_pct, enough_pct = pct(suggested_kwh), pct(actual_kwh), pct(targets[enough])
         before_pct = round(float(before.battery_soc_percent), 1)
         if lost < ABOUT_RIGHT_PENCE:

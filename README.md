@@ -35,6 +35,7 @@ python setup_env.py   # writes backend/.env, see Configuration
 python -m app.accounts create you@example.com   # sign-ups are closed by default
 uvicorn app.main:app --reload
 pytest
+ruff check .   # lint (settings in backend/ruff.toml); CI runs it too, so run it before a PR
 ```
 
 Frontend (Angular 22; Node 22.22.3+, 24.15+ or 26+), on http://localhost:4200. The dev server

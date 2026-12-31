@@ -172,7 +172,6 @@ def study(db_path, start: date, end: date, wear_per_cycle: float | None) -> list
         b = replayer.battery
         if wear_per_cycle is not None:
             b = replace(b, wear_pence_per_kwh=wear_per_cycle / b.capacity_kwh)
-        cap = system.battery.max_grid_charge_percent
         day = start
         while day <= end:
             cycle = cycle_for(day, replayer.book, system.timezone)
