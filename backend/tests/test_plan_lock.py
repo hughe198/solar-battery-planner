@@ -1,19 +1,22 @@
+import logging
 from datetime import date, datetime, time, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
+from app.api.imports import get_fox_client_factory
 from app.api.plan import current_plan, next_day
 from app.control.nightly import lock_due
 from app.database import get_session_factory
+from app.importers.fox_ess import FoxEssError
 from app.main import app
-from app.models import LockedPlan, System
+from app.models import ImportJob, JobStatus, LockedPlan, System, UsageRecord, UsageSource
 from app.planner.locking import BEFORE_WINDOW, dump_plan, load_plan, lock_at, set_time_before
 from app.planner.simulator import Cycle, cycle_for
 from app.tariffs import TariffSchedule
 from tests.conftest import register
 from tests.test_forecast_api import weather  # noqa: F401 (fixture)
-from tests.test_imports_api import UTC_SYSTEM
+from tests.test_imports_api import UTC_SYSTEM, FakeFox, connect
 
 
 def utc(*args):
@@ -143,3 +146,110 @@ def test_choosing_a_later_lock_time_lets_a_kept_plan_go(client, headers, db, wea
         client.put("/api/plan/lock", json={"mode": "before_window"}, headers=headers)
         db.expire_all()
         assert db.query(LockedPlan).count() == 0
+
+
+# Syncing from Fox ESS just before the plan locks, so it starts from tonight's battery level.
+
+
+class SocFox(FakeFox):
+    """Fox history at 63% charge, with a light house load."""
+
+    def history(self, sn, begin, end):
+        FakeFox.calls.append((begin, end))
+        points, moment = [], begin
+        while moment < end:
+            points.append(moment.strftime("%Y-%m-%d %H:%M:%S GMT+0000"))
+            moment += timedelta(minutes=5)
+        values = {"loadsPower": 0.3, "pvPower": 0.0, "gridConsumptionPower": 0.0,
+                  "feedinPower": 0.0, "SoC": 63.0}
+        return [
+            {"variable": v, "data": [{"time": t, "value": x} for t in points]}
+            for v, x in values.items()
+        ]
+
+
+class DownFox(FakeFox):
+    def history(self, sn, begin, end):
+        FakeFox.calls.append((begin, end))
+        raise FoxEssError("Fox ESS is down")
+
+
+@pytest.fixture
+def fox(client, headers):
+    FakeFox.calls = []
+    app.dependency_overrides[get_fox_client_factory] = lambda: SocFox
+    assert connect(client, headers).status_code == 200
+    return SocFox
+
+
+def test_lock_syncs_from_fox_first_and_plans_from_the_new_reading(
+    headers, db, weather, fox  # noqa: F811
+):
+    system = db.query(System).one()
+    _, _, locks = times(system)
+    assert db.query(UsageRecord).count() == 0
+
+    assert [s.id for s in lock_due(db, weather, locks, fox=fox)] == [system.id]
+
+    # Yesterday (not stored) and today up to the lock time were fetched.
+    yesterday = locks.date() - timedelta(days=1)
+    assert FakeFox.calls[0][0] == datetime.combine(yesterday, time(0), timezone.utc)
+    assert FakeFox.calls[-1][1] == locks
+    assert db.query(UsageRecord).count() > 0
+    kept = load_plan(db.query(LockedPlan).one().plan)
+    assert kept.start_soc_source == "measured"
+    assert kept.reading_soc_percent == 63.0
+    assert kept.reading_at > locks - timedelta(minutes=30)
+    assert db.get(System, system.id).fox_ess.last_synced_at is not None
+
+
+def test_a_complete_yesterday_isnt_fetched_again(headers, db, weather, fox):  # noqa: F811
+    system = db.query(System).one()
+    _, _, locks = times(system)
+    yesterday = locks.date() - timedelta(days=1)
+    start = datetime.combine(yesterday, time(0))
+    db.add_all(
+        UsageRecord(system_id=system.id, start=start + timedelta(minutes=30 * i), load_kwh=0.2,
+                    solar_kwh=0, grid_import_kwh=0, grid_export_kwh=0, battery_soc_percent=50,
+                    source=UsageSource.fox_ess)
+        for i in range(48)
+    )
+    db.commit()
+    lock_due(db, weather, locks, fox=fox)
+    assert FakeFox.calls[0][0] == datetime.combine(locks.date(), time(0), timezone.utc)
+
+
+def test_fox_down_still_locks_from_what_is_stored(headers, db, weather, fox, caplog):  # noqa: F811
+    system = db.query(System).one()
+    _, _, locks = times(system)
+    with caplog.at_level(logging.WARNING):
+        assert [s.id for s in lock_due(db, weather, locks, fox=DownFox)] == [system.id]
+    assert FakeFox.calls  # it tried
+    assert "Fox ESS is down" in caplog.text
+    assert db.query(LockedPlan).count() == 1
+
+
+def test_fox_is_tried_once_a_night_even_if_the_lock_is_retried(
+    headers, db, weather, fox  # noqa: F811
+):
+    system = db.query(System).one()
+    _, _, locks = times(system)
+    weather.fail = True  # the plan can't be made, so the next pass tries the lock again
+    assert lock_due(db, weather, locks, fox=fox) == []
+    tried = len(FakeFox.calls)
+    assert tried > 0
+    weather.fail = False
+    assert [s.id for s in lock_due(db, weather, locks + timedelta(minutes=1), fox=fox)] == [
+        system.id
+    ]
+    assert len(FakeFox.calls) == tried
+
+
+def test_no_sync_while_an_import_is_running(headers, db, weather, fox):  # noqa: F811
+    system = db.query(System).one()
+    _, _, locks = times(system)
+    db.add(ImportJob(system_id=system.id, start_date=date(2026, 12, 1),
+                     end_date=date(2026, 12, 2), days_total=2, status=JobStatus.running))
+    db.commit()
+    assert [s.id for s in lock_due(db, weather, locks, fox=fox)] == [system.id]
+    assert FakeFox.calls == []

@@ -21,7 +21,11 @@ See `README.md` for what the project does and how to run it.
       last write each night, so don't Restore. Next:
       1. Hugh to confirm stage 0: goldens S2, S3, S5 (shown 6 Dec), then record it in
          `docs/inverter-trust-ladder.md`. The write test changes (#30, #31) touch
-         `backend/app/control/`, so confirm their stage 0 with D16's.
+         `backend/app/control/`, so confirm their stage 0 with D16's, and D17's (31 Dec: the
+         plan locked from the last reading Hugh had synced, 15 hours old; the loop now syncs
+         from Fox just before each lock, branch `claude/sync-before-lock`). Deploy D17 before
+         relying on send at lock. Also 31 Dec: the live battery capacity said 4.55 kWh, not
+         10; Hugh to correct it on the System page.
       2. Local: turn Inverter control off on the Automation page next time it runs (logged).
       3. Live site: check the saved "original" schedule (may still be 8 Nov's 80% charge; if so,
          control off/on to re-save). Write test and one Apply by hand done 21 Dec.

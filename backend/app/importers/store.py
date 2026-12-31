@@ -3,6 +3,7 @@
 import logging
 from collections.abc import Callable, Iterable
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -167,6 +168,44 @@ def refetch_weather(
         except WeatherError as exc:
             db.rollback()
             log.warning("Couldn't refetch weather for system %s: %s", system_id, exc)
+
+
+def import_running(db: Session, system: System) -> bool:
+    return (
+        db.scalar(
+            select(ImportJob.id).where(
+                ImportJob.system_id == system.id,
+                ImportJob.status.in_([JobStatus.queued, JobStatus.running]),
+            )
+        )
+        is not None
+    )
+
+
+def sync_recent(
+    db: Session,
+    system: System,
+    fox_client: Callable[[str], FoxEssClient],
+    now: datetime,
+) -> int:
+    """Fetch the latest half hours from Fox ESS, up to `now`: today, and yesterday too unless
+    it is stored in full. One or two API calls. The last half hour may be part-way through; it
+    is fetched again in full by the next sync, as today isn't complete until it has ended.
+
+    Returns how many half hours were written. Raises FoxEssError; nothing is committed."""
+    connection = system.fox_ess
+    if connection is None:
+        raise FoxEssError("Fox ESS is not connected")
+    today = now.astimezone(ZoneInfo(system.timezone)).date()
+    yesterday = today - timedelta(days=1)
+    first = today if local_day_complete(db, system, yesterday) else yesterday
+    start, _ = local_day_bounds(first, system.timezone)
+    importer = FoxEssImporter(
+        fox_client(decrypt(connection.api_key_encrypted)), connection.device_sn
+    )
+    written = save_intervals(db, system, importer.fetch(start, now), UsageSource.fox_ess)
+    connection.last_synced_at = now
+    return written
 
 
 def run_fox_backfill(
