@@ -8,7 +8,6 @@ Readings, weather, the tariff, the battery and the user's day marks are kept.
 """
 
 import argparse
-import shutil
 import sqlite3
 from pathlib import Path
 

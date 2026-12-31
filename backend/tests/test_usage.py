@@ -1,7 +1,6 @@
 """Expected usage (Away, Low, Normal, High), electric car charging and heat pump settings."""
 
 from datetime import date, datetime, timedelta, timezone
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -99,9 +98,9 @@ def test_backtest_leaves_marked_days_out_of_load_accuracy():
 
 
 def test_heat_pump_learns_the_cold_weather_response():
-    weather = synthetic_weather(60)
-    cal = Calendar.of(weather.starts, "Europe/London")
-    heating = daily_heating_degrees(cal, weather.temperature_c)
+    cold = synthetic_weather(60)
+    cal = Calendar.of(cold.starts, "Europe/London")
+    heating = daily_heating_degrees(cal, cold.temperature_c)
     load = typical_profile(8)[cal.slot] + 0.06 * heating
     with_hp = LoadModel.fit(cal, heating, load, heat_pump=True)
     without = LoadModel.fit(cal, heating, load)

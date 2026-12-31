@@ -27,8 +27,8 @@ from app.api import plan as plan_api
 from app.importers.base import INTERVAL
 from app.models import System
 from app.planner import optimiser
-from app.planner.optimiser import SCENARIO_WEIGHTS, candidate_targets, peak_slots, scenarios
 from app.planner.charging import ChargeRate, grid_charge_limit_kwh, reachable_kwh
+from app.planner.optimiser import SCENARIO_WEIGHTS, candidate_targets, peak_slots, scenarios
 from app.planner.simulator import BatterySpec, CyclePrices, costs, cycle_for
 from app.tariffs import TariffSchedule
 from lab.bench import HindsightReplayer, known_at, plan_as_of

@@ -47,7 +47,6 @@ from app.models import (
 )
 from app.planner.base import ChargePlan
 
-
 # The lowest minimum charge the planner writes, whatever the inverter accepts. The owner chose
 # to keep it at 10% for safety (1 November 2026), as the true lower limit is uncertain.
 MIN_SOC_FLOOR = 10.0

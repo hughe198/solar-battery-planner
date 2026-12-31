@@ -5,8 +5,8 @@ import pytest
 from app.models import Battery, UsageRecord, UsageSource
 from app.planner.charging import (
     ChargeRate,
-    charge_hours,
     Drain,
+    charge_hours,
     discharge,
     learn_drain,
     learn_rate,

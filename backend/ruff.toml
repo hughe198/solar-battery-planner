@@ -1,0 +1,6 @@
+# Lint settings for the backend, run in CI and before each PR: `ruff check .` from backend.
+line-length = 100
+
+[lint]
+# Errors and likely bugs (pyflakes, pycodestyle's error classes) and import order.
+select = ["E4", "E7", "E9", "F", "I"]
